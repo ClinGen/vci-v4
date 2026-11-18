@@ -23,6 +23,9 @@ RUN python -m pip uninstall --yes pip \
     && groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
 COPY . .
+# In AWS the root filesystem is read-only and /tmp is a separate writable volume. Declaring it
+# here makes ECS give that volume the image's /tmp permissions (writable by any user).
+VOLUME ["/tmp"]
 USER 10001:10001
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
