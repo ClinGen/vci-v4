@@ -9,16 +9,20 @@ modules/                 Reusable building blocks. You don't run Terraform here.
   state-bucket/          The S3 bucket that holds Terraform's state
   network/               A VPC with public and private subnets and flow logs
   shared/                What every stack in an account uses: registry, cluster, database server, load balancer
+  stack/                 One stack: its API service, database login and frontend
 accounts/<account>/      Things that exist once per AWS account (non-prod, prod)
   bootstrap/             Creates that account's state bucket
   network/               Creates that account's vci-v4 VPC
   shared/                Creates that account's shared resources
   backend.hcl.example    Template for the state bucket name
+stacks/<account>/        Creates that account's stacks, one Terraform workspace per stack
 ```
 
 More folders are added as the infrastructure grows; `docs/deploy.md` lists what's built and what's next.
 
-You run Terraform in a folder under `accounts/`. Each of those folders has its own **state**, Terraform's record of what it created, kept in the account's state bucket. A folder can only change what's in its own state, so working in one folder can't change another.
+You run Terraform in a folder under `accounts/` or `stacks/`. Each folder (and each stack's workspace) has its own **state**, Terraform's record of what it created, kept in the account's state bucket. A folder can only change what's in its own state, so working in one folder can't change another.
+
+A **stack** is one complete copy of VCI v4 (address, API and database), such as `dev` or a temporary stack for testing a branch. Stacks in an account share the network, cluster, database server and load balancer, and each gets its own database on that server.
 
 ## Before you run anything
 
