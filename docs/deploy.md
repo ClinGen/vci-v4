@@ -11,9 +11,12 @@ infra/terraform/
     bootstrap/             The bucket that holds Terraform's state
     network/               The vci-v4 VPC
     shared/                Image registry, container cluster, Postgres server, load balancer
+  stacks/<account>/        One Terraform workspace per stack (dev, test1, …)
 ```
 
 Each folder you run Terraform in has its own state, so working in one can never change another.
+
+**A stack** is one complete copy of VCI v4: its own address, API and database. `dev` is long-lived; others can be created to test a branch and deleted afterwards. Stacks share the account's network, cluster, database server and load balancer, and each gets its own database on that server.
 
 Some files stay on your machine and are ignored by Git. Copy them from their `.example` versions:
 
@@ -29,7 +32,8 @@ Some files stay on your machine and are ignored by Git. Copy them from their `.e
    brew tap hashicorp/tap && brew install hashicorp/tap/terraform
    brew install awscli
    ```
-3. **Check:** `terraform version` shows 1.17.1 or later, and `aws --version` prints a version.
+2. **Check:** `terraform version` shows 1.17.1 or later, and `aws --version` prints a version.
+3. **For step 4 and later**, you also need Docker running (to build the API image) and the Node version in `.nvmrc` (to build the frontend).
 
 ## Choosing the account (on every command)
 
@@ -230,13 +234,178 @@ Step 2 must be applied first: this folder looks up the `vci-v4` VPC by name. The
 
 The database server and load balancer are protected from deletion, because every stack in the account depends on them. While nothing uses them, the load balancer returns 404 to everything.
 
+## Step 4: The dev stack
+
+Creates the `dev` stack and deploys the app to it. See [the folder's README](../infra/terraform/stacks/non-prod/README.md) for more.
+
+Steps 1–3 must be applied first. Run every command from the repository root unless a step says otherwise, all in the same terminal, because later steps reuse values (`TAG`, `URL`) that earlier ones set.
+
+1. **Build the API image and push it to the registry.** Commit any `backend/` changes first: the image is named after the current commit, and a name can't be reused once it's pushed.
+   ```bash
+   TAG=$(git rev-parse --short=12 HEAD)
+   REPO=$(cd infra/terraform/accounts/non-prod/shared && AWS_PROFILE=non-prod terraform output -raw ecr_repository_url)
+   AWS_PROFILE=non-prod aws ecr get-login-password --region us-west-2 | docker login --username AWS --password-stdin "${REPO%%/*}"
+   docker build --platform linux/arm64 --target production -t "$REPO:$TAG" backend
+   docker push "$REPO:$TAG"
+   ```
+   Expect `Login Succeeded`, then the push ending in `<tag>: digest: sha256:…`.
+
+   If the push says the tag already exists, that commit's image is already in the registry; carry on.
+
+2. **Set up the folder and create the `dev` workspace:**
+   ```bash
+   cd infra/terraform/stacks/non-prod
+   cp terraform.tfvars.example terraform.tfvars
+   ```
+   Edit `terraform.tfvars` and set `account_id`, the same value as in the other folders. Then:
+   ```bash
+   AWS_PROFILE=non-prod terraform init -backend-config=../../accounts/non-prod/backend.hcl
+   AWS_PROFILE=non-prod terraform workspace new dev
+   ```
+   Expect `Terraform has been successfully initialized!` and `Created and switched to workspace "dev"!`
+
+3. **Preview:**
+   ```bash
+   AWS_PROFILE=non-prod terraform plan -var="api_image_tag=$TAG" -out=dev.tfplan
+   ```
+   Expect exactly **`Plan: 23 to add, 0 to change, 0 to destroy.`** The 23 resources are:
+   - the database login secret `vci-v4/dev/database` and its value. The plan shows the password as write-only; Terraform never stores it
+   - the log group `/ecs/vci-v4-dev`
+   - the API's task definition, service, target group and listener rule, its execution role, and that role's two policies
+   - the database setup task definition, its execution role, and that role's two policies
+   - the frontend bucket with ownership controls, public access block, encryption and bucket policy
+   - the CloudFront distribution, its origin access control and its routing function
+   - `module.stack.terraform_data.protected[0]`, which stops `terraform destroy` on `dev`
+
+   **Stop if:**
+   - **anything says `change` or `destroy`**
+   - **you see `the default workspace isn't a stack`:** run `terraform workspace select dev`
+   - **an error mentions `aws_ecr_image`:** the tag isn't in the registry. Check that step 1's push succeeded and that `echo $TAG` prints a tag
+   - **you see `AWS account ID not allowed`:** the profile on the command points at a different account than `terraform.tfvars` names, or you left the profile off
+   - **you see `AccessDenied`:** your role or an organization policy doesn't allow this
+
+4. **Create the stack.** This takes about 5–10 minutes, mostly for the CloudFront distribution:
+   ```bash
+   AWS_PROFILE=non-prod terraform apply dev.tfplan
+   ```
+   Expect `Apply complete! Resources: 23 added, 0 changed, 0 destroyed.` and outputs including `url`.
+
+   The API doesn't start yet: its database doesn't exist, so the `migrate` container fails, and ECS stops trying after three attempts. The next two steps fix that.
+
+5. **Create the stack's database.** Print the command:
+   ```bash
+   AWS_PROFILE=non-prod terraform output -raw create_database_command
+   ```
+   Copy the printed command, put `AWS_PROFILE=non-prod` and a space in front of it, and run it. It prints the task's ARN (`arn:aws:ecs:…`). Wait for the task to finish and check its result, pasting the ARN in both places:
+   ```bash
+   AWS_PROFILE=non-prod aws ecs wait tasks-stopped --region us-west-2 --cluster vci-v4 --tasks <task ARN>
+   AWS_PROFILE=non-prod aws ecs describe-tasks --region us-west-2 --cluster vci-v4 --tasks <task ARN> --query 'tasks[0].containers[0].exitCode'
+   ```
+   Expect `0`. The log shows `Database and login vci_dev are ready.`:
+   ```bash
+   AWS_PROFILE=non-prod aws logs tail /ecs/vci-v4-dev --region us-west-2 --since 15m
+   ```
+   If the exit code isn't `0`, the log says why. The task is safe to run again.
+
+6. **Start the API.** This tells ECS to try again now that the database exists, then waits until the API is healthy (up to 10 minutes):
+   ```bash
+   AWS_PROFILE=non-prod aws ecs update-service --region us-west-2 --cluster vci-v4 --service vci-v4-dev-api --force-new-deployment --query 'service.serviceName'
+   AWS_PROFILE=non-prod aws ecs wait services-stable --region us-west-2 --cluster vci-v4 --services vci-v4-dev-api
+   ```
+   Expect `"vci-v4-dev-api"`, then the wait returning without output. If it ends with `Waiter ServicesStable failed`, check the log from step 5 for the `migrate` and `api` containers' errors.
+
+7. **Build the frontend and upload it.** Files with hashed names are cached for a year; `index.html` is never cached, so visitors pick up a new deploy right away:
+   ```bash
+   BUCKET=$(AWS_PROFILE=non-prod terraform output -raw frontend_bucket)
+   DIST=$(AWS_PROFILE=non-prod terraform output -raw cloudfront_distribution_id)
+   cd ../../../../frontend
+   nvm use
+   npm ci && npm run build
+   AWS_PROFILE=non-prod aws s3 sync dist/ "s3://$BUCKET" --delete --exclude index.html --cache-control "public,max-age=31536000,immutable"
+   AWS_PROFILE=non-prod aws s3 cp dist/index.html "s3://$BUCKET/index.html" --cache-control "no-cache"
+   AWS_PROFILE=non-prod aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/index.html" --query 'Invalidation.Status'
+   cd ../infra/terraform/stacks/non-prod
+   ```
+   `nvm use` switches this terminal to the Node version in `.nvmrc`. Expect `upload:` lines for the files in `dist/`, then `"InProgress"`.
+
+8. **Confirm:**
+   ```bash
+   URL=$(AWS_PROFILE=non-prod terraform output -raw url)
+   curl -s "$URL/api/health"
+   echo "$URL"
+   ```
+   Expect `{"status":"ok","database":"ok"}`. Open the printed address in a browser: the app loads. Open `<address>/classification` directly and reload; the page still loads.
+
+   Variant lookup on the search page doesn't work yet; it moves to the API when live data arrives.
+
+   In the AWS console (region us-west-2):
+   - **ECS → Clusters → vci-v4 → Services** shows `vci-v4-dev-api` with 1/1 tasks running
+   - **EC2 → Target groups → vci-v4-dev** shows one `Healthy` target
+
+9. **Confirm and clean up:**
+   ```bash
+   AWS_PROFILE=non-prod terraform plan -var="api_image_tag=$TAG"
+   rm dev.tfplan
+   ```
+   Expect `No changes. Your infrastructure matches the configuration.`
+
+## Working with stacks
+
+Every command below runs in `infra/terraform/stacks/non-prod`. Check which stack you're on first:
+
+```bash
+terraform workspace show
+```
+
+Switch with `AWS_PROFILE=non-prod terraform workspace select <stack>`.
+
+### Deploying a new API version
+
+1. Commit, then build and push the image as in step 4.1. `TAG` is the new commit.
+2. Plan and apply:
+   ```bash
+   AWS_PROFILE=non-prod terraform plan -var="api_image_tag=$TAG" -out=stack.tfplan
+   AWS_PROFILE=non-prod terraform apply stack.tfplan && rm stack.tfplan
+   ```
+   Expect `2 to add, 1 to change, 2 to destroy`. The API and database setup task definitions are replaced by new versions with the new image (the old versions are retired, not running containers), and the service switches to the new API version.
+
+ECS starts the new version alongside the old one. Migrations run first, and traffic moves over once the new version is healthy. If it never gets healthy, ECS goes back to the previous version on its own.
+
+### Deploying a new frontend
+
+Repeat step 4.7.
+
+### Creating another stack
+
+1. Pick a name: 2–20 lowercase letters, digits and hyphens, such as `test1`. `default` isn't allowed.
+2. `AWS_PROFILE=non-prod terraform workspace new test1`
+3. Follow step 4 from 4.3, with the new name in place of `dev` (in the plan file name and in `vci-v4-<name>-api` and `/ecs/vci-v4-<name>`). Expect 22 resources, not 23: only protected stacks get the protection resource. Any image already in the registry can be reused.
+
+### Deleting a stack
+
+Protected stacks (`dev`) can't be deleted this way. Terraform stops with `Instance cannot be destroyed`, and the database task refuses to drop their database.
+
+1. **Drop the stack's database first.** Destroying the stack removes the task that does it:
+   ```bash
+   AWS_PROFILE=non-prod terraform output -raw drop_database_command
+   ```
+   Run the printed command with `AWS_PROFILE=non-prod` and a space in front, then wait and check the exit code as in step 4.5. Expect `0`, and `Database and login vci_<name> are dropped.` in the log.
+2. **Destroy the stack's resources:**
+   ```bash
+   AWS_PROFILE=non-prod terraform destroy -var="api_image_tag=$(AWS_PROFILE=non-prod terraform output -raw api_image_tag)"
+   ```
+   Check that the plan lists only the stack's resources (`22 to destroy`), then type `yes`. This takes about 5–10 minutes.
+3. **Remove the workspace:**
+   ```bash
+   AWS_PROFILE=non-prod terraform workspace select dev
+   AWS_PROFILE=non-prod terraform workspace delete <name>
+   ```
+
 ## Next steps
 
-| Step | Folder | Builds |
-|------|--------|--------|
-| 4 | `stacks/non-prod` | One stack's API service, database and frontend (S3 + CloudFront) |
-| 5 | `stacks/non-prod` | The first stack, `dev` |
-| 6 | | GitHub deploy role, CD workflow, CI infrastructure scan |
+| Step | Builds |
+| ---- | ------ |
+| 5 | GitHub deploy role, CD workflow that deploys `dev` on every merge to `main`, CI infrastructure and dependency scans |
 
 ## Checks run before each step
 
@@ -244,5 +413,6 @@ Before a step is handed over, its code is checked locally without AWS credential
 - `terraform fmt` for formatting
 - `terraform validate` for syntax and references
 - a [checkov](https://www.checkov.io) security scan
+- for backend changes, the backend tests, which include the database setup command run as a non-superuser admin like RDS's
 
 Any skipped checkov rule is marked in the code with its reason.
