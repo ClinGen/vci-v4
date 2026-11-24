@@ -2,7 +2,7 @@
 
 The ClinGen Variant Curation Interface, version 4. Curators use it to classify germline sequence variants under the ACMG/AMP/CAP/ClinGen Sequence Variant Classification v4 (SVCv4) standards, then publish to the ClinGen Evidence Repository and submit to ClinVar. It replaces VCI v3.
 
-**Status: pre-alpha.** The full curation UI exists, including the SVCv4 scoring rules, but runs on sample data. The backend has its core database schema and a health check. Nothing is deployed yet. Progress is tracked in the [GitHub milestones](https://github.com/ClinGen/vci-v4/milestones).
+**Status: pre-alpha.** A prototype curation UI exists, including some of the SVCv4 scoring rules, but runs on sample data. The backend has its core database schema and a health check. Deployments WIP. Progress is tracked in the [GitHub milestones](https://github.com/ClinGen/vci-v4/milestones).
 
 ## Architecture
 
