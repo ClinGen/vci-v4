@@ -4,9 +4,9 @@ export default function Home() {
       <section className="max-w-5xl mx-auto">
         {/* Main Title & Announcement */}
         <div className="mb-8">
-          <h1 className="text-4xl font-bold mb-2 text-gray-800">ClinGen Variant Curation</h1>
+          <h1 className="text-4xl font-bold mb-2 text-gray-800">SVC v4 Prototype - ClinGen Variant Curation</h1>
           <p className="text-lg text-gray-700 max-w-2xl mb-2">
-            Variant Curation is available for public use. To register, create an account via "Login", and then contact our VCI helpdesk at <a href="mailto:vci@clinicalgenome.org" className="text-blue-700 underline">vci@clinicalgenome.org</a>.
+            This test site is not available for public use. To register, create an account via "Login", and then contact our VCI helpdesk at <a href="mailto:vci@clinicalgenome.org" className="text-blue-700 underline">vci@clinicalgenome.org</a>.
 
           </p>
           <button className="mt-2 px-4 py-2 bg-gray-200 rounded shadow hover:bg-gray-300 text-gray-800">Demo version...</button>
