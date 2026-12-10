@@ -1,54 +1,30 @@
-# React + TypeScript + Vite
+# Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The VCI v4 curation UI: React 19, Vite, TypeScript and Tailwind CSS. Setup, and how it fits with the backend, are in the [root README](../README.md).
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default tseslint.config({
-  extends: [
-    // Remove ...tseslint.configs.recommended and replace with this
-    ...tseslint.configs.recommendedTypeChecked,
-    // Alternatively, use this for stricter rules
-    ...tseslint.configs.strictTypeChecked,
-    // Optionally, add this for stylistic rules
-    ...tseslint.configs.stylisticTypeChecked,
-  ],
-  languageOptions: {
-    // other options...
-    parserOptions: {
-      project: ['./tsconfig.node.json', './tsconfig.app.json'],
-      tsconfigRootDir: import.meta.dirname,
-    },
-  },
-})
+```bash
+nvm use          # Node version from .nvmrc
+npm install
+npm run dev      # http://localhost:5173, forwards /api/* to the API on port 8000
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+| Command | What it does |
+|---|---|
+| `npm run dev` | Development server with hot reload |
+| `npm run lint` | ESLint |
+| `npm test` | Vitest suite for the SVCv4 scoring rules |
+| `npm run build` | Type-checks, then builds into `dist/` |
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Layout
 
-export default tseslint.config({
-  plugins: {
-    // Add the react-x and react-dom plugins
-    'react-x': reactX,
-    'react-dom': reactDom,
-  },
-  rules: {
-    // other rules...
-    // Enable its recommended typescript rules
-    ...reactX.configs['recommended-typescript'].rules,
-    ...reactDom.configs.recommended.rules,
-  },
-})
+```text
+src/
+  pages/               Top-level screens (home, variant search, variant curation)
+  components/tabs/     One folder per curation section
+  components/modals/   Evidence entry forms (proband, case-control, functional, ...)
+  components/ui/       Shared building blocks (badges, tables, modals, guidance)
+  lib/scoring.ts       SVCv4 point calculations for every evidence code; the only place scoring rules live
+  lib/*Client.ts       Clients for external data sources (gnomAD, Ensembl, ClinVar, ...)
 ```
+
+Type-check with `npm run build`, not `npx tsc --noEmit`: the root `tsconfig.json` only references the other configs, so `tsc` on it checks nothing.

@@ -1,6 +1,14 @@
 # Terraform
 
-This folder describes VCI v4's AWS infrastructure as code. Terraform reads these files, compares them with what exists in AWS, and shows you the changes (`terraform plan`) before making them (`terraform apply`).
+This folder describes VCI v4's AWS infrastructure as code: the network, container cluster, Postgres server, load balancer, and each stack's API service, database login and frontend hosting.
+
+Terraform reads these files, compares them with what exists in AWS, and shows you the changes (`terraform plan`) before making them (`terraform apply`). Keeping the infrastructure in code means:
+
+- every change is reviewed in a pull request, and Git records who changed what and why
+- the same setup can be repeated: in the prod account, and for each new stack
+- a stack can be deleted completely, because Terraform knows everything it created
+
+Terraform builds the infrastructure; it doesn't deploy app code. New code reaches `dev` through GitHub Actions on every merge to `main` (see the [stack module](modules/stack)).
 
 ## Layout
 

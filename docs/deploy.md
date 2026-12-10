@@ -314,16 +314,17 @@ Steps 1–3 must be applied first. Run every command from the repository root un
    ```
    Expect `"vci-v4-dev-api"`, then the wait returning without output. If it ends with `Waiter ServicesStable failed`, check the log from step 5 for the `migrate` and `api` containers' errors.
 
-7. **Build the frontend and upload it.** Files with hashed names are cached for a year; `index.html` is never cached, so visitors pick up a new deploy right away:
+7. **Build the frontend and upload it.** Files in `assets/` have hashed names, so they're cached for a year. Everything else (`index.html`, icons) is checked on every visit, so visitors pick up a new deploy right away. New files go up before old ones are removed. These are the same commands the deploy workflow runs:
    ```bash
    BUCKET=$(AWS_PROFILE=non-prod terraform output -raw frontend_bucket)
    DIST=$(AWS_PROFILE=non-prod terraform output -raw cloudfront_distribution_id)
    cd ../../../../frontend
    nvm use
    npm ci && npm run build
-   AWS_PROFILE=non-prod aws s3 sync dist/ "s3://$BUCKET" --delete --exclude index.html --cache-control "public,max-age=31536000,immutable"
-   AWS_PROFILE=non-prod aws s3 cp dist/index.html "s3://$BUCKET/index.html" --cache-control "no-cache"
-   AWS_PROFILE=non-prod aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/index.html" --query 'Invalidation.Status'
+   AWS_PROFILE=non-prod aws s3 sync dist/assets "s3://$BUCKET/assets" --cache-control "public,max-age=31536000,immutable"
+   AWS_PROFILE=non-prod aws s3 sync dist "s3://$BUCKET" --exclude "assets/*" --cache-control "no-cache" --delete
+   AWS_PROFILE=non-prod aws s3 sync dist/assets "s3://$BUCKET/assets" --delete
+   AWS_PROFILE=non-prod aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/*" --query 'Invalidation.Status'
    cd ../infra/terraform/stacks/non-prod
    ```
    `nvm use` switches this terminal to the Node version in `.nvmrc`. Expect `upload:` lines for the files in `dist/`, then `"InProgress"`.

@@ -24,13 +24,13 @@ Each API task has two containers from the same image:
 
 So every deploy brings the database up to date first, and a failed migration stops the deploy while the previous version keeps running. Migrations take a database lock, so two tasks starting together take turns.
 
+The containers' file systems are read-only apart from `/tmp`, and they connect to Postgres with encryption and certificate checks.
+
 ## Who decides which version runs
 
 Terraform creates the task definitions (the containers' image and settings), but it doesn't switch the service to new versions of them. Deploys do that: GitHub Actions on stacks that deploy from GitHub, `aws ecs update-service` on others ([docs/deploy.md](../../../../docs/deploy.md)). Otherwise every `terraform apply` would put back the version Terraform last created, undoing newer deploys.
 
 So a Terraform change to a task definition, such as a new environment variable, takes effect on the next deploy.
-
-The containers' file systems are read-only apart from `/tmp`, and they connect to Postgres with encryption and certificate checks.
 
 ## The stack's database
 

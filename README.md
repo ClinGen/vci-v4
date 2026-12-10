@@ -2,7 +2,7 @@
 
 The ClinGen Variant Curation Interface, version 4. Curators use it to classify germline sequence variants under the ACMG/AMP/CAP/ClinGen Sequence Variant Classification v4 (SVCv4) standards, then publish to the ClinGen Evidence Repository and submit to ClinVar. It replaces VCI v3.
 
-**Status: pre-alpha.** A prototype curation UI exists, including some of the SVCv4 scoring rules, but runs on sample data. The backend has its core database schema and a health check. Deployments WIP. Progress is tracked in the [GitHub milestones](https://github.com/ClinGen/vci-v4/milestones).
+**Status: pre-alpha.** The curation UI, ported from the prototype with the SVCv4 scoring rules, runs on sample data. The backend has its core database schema and a health check. A development stack runs in AWS and updates on every merge to `main`. Progress is tracked in the [GitHub milestones](https://github.com/ClinGen/vci-v4/milestones).
 
 ## Architecture
 
@@ -40,8 +40,9 @@ frontend/
   src/components/tabs/ One folder per curation section
 docs/
   data-model.md        Tables, conventions, and how they map to the SVCv4 model
-infra/terraform/       AWS infrastructure; see docs/deploy.md
-scripts/               One-off tooling
+  deploy.md            Setting up AWS and deploying, step by step
+infra/terraform/       AWS infrastructure as code
+.github/workflows/     CI checks, and the deploy to the dev stack
 compose.yaml           Local Postgres and API
 justfile               Shortcuts for the commands below
 ```
@@ -79,11 +80,11 @@ npm install
 npm run dev     # http://localhost:5173
 ```
 
-The dev server forwards `/api/*` to the API on port 8000, so frontend code calls relative paths like `/api/health`; in AWS, CloudFront does the same routing. The frontend doesn't call the API yet, and forms don't save yet; coming soon.
+The dev server forwards `/api/*` to the API on port 8000, so frontend code calls relative paths like `/api/health`; in AWS, CloudFront does the same routing. The frontend doesn't call the API yet and forms don't save; both arrive in later phases (see [Roadmap](#roadmap)).
 
 ## Testing
 
-Every pull request runs the CI workflow in `.github/workflows/ci.yml`. Run the same checks locally before pushing.
+Every pull request and every push to `main` runs the CI workflow in `.github/workflows/ci.yml`. Run the same checks locally before pushing.
 
 - **Backend:** `just test` runs pytest against a separate `vci_test` database on the local Postgres, so your development data is never touched. The suite rebuilds the test database from the migrations, checks that every migration can be undone, fails if a model changed without a migration, and checks the rules the database enforces (uniqueness, allowed values, the append-only audit table). Each test runs in a transaction that is rolled back afterward.
 - **Frontend:** `npm run lint`, `npm test` and `npm run build` (which type-checks) in `frontend/`. `npm test` runs the Vitest suite for the SVCv4 scoring rules in `src/lib/scoring.test.ts`; each expected value is labeled with its source so curators can review it. All scoring rules live in `src/lib/scoring.ts`; don't define them in components.
@@ -102,6 +103,18 @@ Tables are defined as Python classes in `backend/app/db/models/`, and Alembic ge
 5. Confirm the models and database match with `just db-check`.
 
 Commit the migration together with the model change. Conventions (UUID keys, `CHECK` constraints instead of enums, when to use JSONB, the append-only audit table) are in [docs/data-model.md](docs/data-model.md).
+
+## Deployment
+
+**What runs in AWS:** the React app in S3, served by CloudFront; the API as containers on ECS Fargate; Postgres on RDS. CloudFront sends `/api/*` to the API and everything else to the app, so both share one address.
+
+**Stacks:** a stack is one complete copy of the app with its own address, API and database. `dev` is the shared development stack, and short-lived stacks can be created to test a branch. Production and a staging stack will run in a separate AWS account.
+
+**Infrastructure:** everything in AWS is defined with Terraform in [infra/terraform](infra/terraform), so changes are reviewed in pull requests, previewed before they're made, and the same setup can be repeated for every stack and account. Terraform is run by hand.
+
+**Deploys:** every merge to `main` that passes CI deploys to `dev` (`.github/workflows/deploy.yml`). The workflow builds the API image, starts the new API (database migrations run first) and uploads the frontend. If the new API never becomes healthy, the previous version keeps running. The workflow can deploy code but can't change infrastructure.
+
+Setup steps and manual deploys are in [docs/deploy.md](docs/deploy.md).
 
 ## Terms
 
