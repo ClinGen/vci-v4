@@ -1,12 +1,5 @@
 import { useState } from "react"
-import { cn } from "../../lib/utils"
-
-export function formatSignedScore(value: number | string): string {
-  const n = Number(value);
-  if (n > 0) return `+${n.toFixed(1)}`;
-  if (n < 0) return `−${Math.abs(n).toFixed(1)}`;
-  return "0.0";
-}
+import { cn, formatSignedScore } from "../../lib/utils"
 
 interface ScoreBadgeProps {
   code: string

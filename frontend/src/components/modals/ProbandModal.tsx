@@ -123,7 +123,7 @@ export type ScoringMode = "affected" | "unaffected" | "alternative"
 
 type DraftGroup = "sourceDetail" | "compoundHetVariant" | "clnAff" | "clnDnv" | "clnUaf" | "clnAlt" | "locPhe" | "locSeg"
 
-export function emptyProbandDraft(): ProbandDraft {
+function emptyProbandDraft(): ProbandDraft {
   return {
     id: "",
     source: "",

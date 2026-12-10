@@ -41,7 +41,7 @@ export interface CaseControlDraft {
   curatedBy: string | null
 }
 
-export function emptyCaseControlDraft(): CaseControlDraft {
+function emptyCaseControlDraft(): CaseControlDraft {
   return {
     source: "",
     sourceDetail: { pmid: "", labName: "", databaseName: "", otherDescription: "" },
