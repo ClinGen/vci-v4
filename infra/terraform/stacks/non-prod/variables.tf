@@ -15,6 +15,6 @@ variable "region" {
 }
 
 variable "api_image_tag" {
-  description = "Tag of the API image to run, from the vci-v4-api registry. Pass it on each plan: -var=api_image_tag=<tag>."
+  description = "Tag of the API image for the task definitions Terraform creates, from the vci-v4-api registry. Pass it on each plan: -var=api_image_tag=<tag>."
   type        = string
 }

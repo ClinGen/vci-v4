@@ -5,13 +5,14 @@ on:
   push:
     branches: [main]
 
-# Public repo: this workflow only reads code and holds no secrets.
 permissions:
   contents: read
 
+# A newer push cancels older checks on the same branch, except on main: there a run may be
+# deploying, so newer runs wait their turn instead.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   backend:
@@ -72,3 +73,14 @@ jobs:
         run: npm test
       - name: Type-check and build
         run: npm run build
+
+  # Every push to main that passes the checks deploys to the dev stack.
+  deploy-dev:
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write # lets the deploy job sign in to AWS
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: dev

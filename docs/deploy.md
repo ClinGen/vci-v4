@@ -351,7 +351,7 @@ Steps 1–3 must be applied first. Run every command from the repository root un
 
 ## Step 5: Deploying from GitHub
 
-Lets GitHub Actions deploy the `dev` stack without storing AWS keys in GitHub. This part sets up how GitHub signs in and checks that it works; the deploy workflow comes next.
+Lets GitHub Actions deploy the `dev` stack without storing AWS keys in GitHub. Steps 1–5 set up how GitHub signs in and check that it works; steps 6–8 turn on automatic deploys, so every merge to `main` that passes CI deploys `dev`.
 
 How it works: when a workflow job runs, GitHub gives it a token that says which repository and GitHub environment the job belongs to, and signs it. AWS checks the signature with the account's **GitHub sign-in** (an IAM OIDC identity provider), and the stack's **deploy role** only accepts tokens for `ClinGen/vci-v4`'s `dev` environment. The job then gets AWS credentials that expire within an hour. The `dev` environment's settings in GitHub decide which branches can use it. See [GitHub's guide](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws) and [AWS's](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html).
 
@@ -405,6 +405,39 @@ The deploy role can push API images, start new versions of the `dev` API and upl
    - **`Branch "…" is not allowed to deploy to dev`:** run it from `main`.
    - **`Credentials could not be loaded`:** the `AWS_ROLE_ARN` secret is missing or isn't in the `dev` environment.
 
+6. **Prepare `dev` for automatic deploys.** Do this before merging the deploy workflow, which reads what this step creates. From the repository root:
+   ```bash
+   cd infra/terraform/stacks/non-prod
+   AWS_PROFILE=non-prod terraform workspace select dev
+   AWS_PROFILE=non-prod terraform plan -var="api_image_tag=$(AWS_PROFILE=non-prod terraform output -raw api_image_tag)" -out=dev.tfplan
+   ```
+   Expect exactly **`Plan: 1 to add, 1 to change, 0 to destroy.`**:
+   - added: the SSM parameter `/vci-v4/stacks/dev/deploy-settings`, which holds the names the deploy workflow needs (cluster, service, bucket, CloudFront distribution, address)
+   - changed: the role's policy `deploy-app-and-frontend`, to allow reading that parameter
+
+   The same change stops Terraform from switching the API service back to its own task definition after a deploy. That's a setting on how Terraform plans, so it doesn't show in the plan.
+
+   **Stop if** anything says `destroy`, or something other than the policy says `change`.
+   ```bash
+   AWS_PROFILE=non-prod terraform apply dev.tfplan && rm dev.tfplan
+   ```
+   Expect `Apply complete! Resources: 1 added, 1 changed, 0 destroyed.`
+
+7. **Merge and watch the first deploy.** Open a pull request with the deploy workflow (`.github/workflows/deploy.yml` and the `deploy-dev` job in `ci.yml`), wait for `backend` and `frontend` to pass, and merge it. On GitHub, go to **Actions → CI** and open the run for the merge: after `backend` and `frontend`, **deploy-dev / deploy** starts. It takes about 10 minutes.
+
+   Expect every step to pass, **Deploy the API** to log `Deployment … verified: rolloutState=COMPLETED`, and **Check the site** to end with `Deployed <commit> to https://….cloudfront.net`. Then open the address: the app loads.
+
+   Then check that Terraform agrees with what CI deployed:
+   ```bash
+   AWS_PROFILE=non-prod terraform plan -var="api_image_tag=$(AWS_PROFILE=non-prod terraform output -raw api_image_tag)"
+   ```
+   Expect `No changes. Your infrastructure matches the configuration.`
+
+   **If it fails:**
+   - **`ParameterNotFound` or `not authorized to perform: ssm:GetParameter`:** step 6 wasn't applied.
+   - **`Deployment … FAILED`, or `rolled back by the deployment circuit breaker`:** the new version never got healthy, and `dev` keeps running the previous one. The log says why: `AWS_PROFILE=non-prod aws logs tail /ecs/vci-v4-dev --region us-west-2 --since 30m`.
+   - **any other `AccessDenied`:** paste the log; the role may be missing a permission.
+
 ## Working with stacks
 
 Every command below runs in `infra/terraform/stacks/non-prod`. Check which stack you're on first:
@@ -415,7 +448,16 @@ terraform workspace show
 
 Switch with `AWS_PROFILE=non-prod terraform workspace select <stack>`.
 
+`dev` deploys from GitHub on every merge to `main`, so its API and frontend need no commands. Terraform plans for `dev` still need an `api_image_tag`: use `$(AWS_PROFILE=non-prod terraform output -raw api_image_tag)`, the tag Terraform last used. The registry keeps the newest 100 images, so if the plan says that tag isn't in the registry, use the image `dev` runs now:
+```bash
+TAG=$(AWS_PROFILE=non-prod aws ecs describe-task-definition --region us-west-2 --task-definition vci-v4-dev-api --query 'taskDefinition.containerDefinitions[0].image' --output text)
+TAG=${TAG##*:}
+```
+That plan replaces the task definitions with copies using the newer image (`2 to add, 2 to destroy`), which doesn't restart anything.
+
 ### Deploying a new API version
+
+For stacks other than `dev`:
 
 1. Commit, then build and push the image as in step 4.1. `TAG` is the new commit.
 2. Plan and apply:
@@ -423,13 +465,19 @@ Switch with `AWS_PROFILE=non-prod terraform workspace select <stack>`.
    AWS_PROFILE=non-prod terraform plan -var="api_image_tag=$TAG" -out=stack.tfplan
    AWS_PROFILE=non-prod terraform apply stack.tfplan && rm stack.tfplan
    ```
-   Expect `2 to add, 1 to change, 2 to destroy`. The API and database setup task definitions are replaced by new versions with the new image (the old versions are retired, not running containers), and the service switches to the new API version.
+   Expect `2 to add, 0 to change, 2 to destroy`. The API and database setup task definitions are replaced by new versions with the new image (the old versions are retired, not running containers).
+3. Switch the service to the new version, and wait until it's healthy (up to 10 minutes), using the stack's name:
+   ```bash
+   AWS_PROFILE=non-prod aws ecs update-service --region us-west-2 --cluster vci-v4 --service vci-v4-<stack>-api --task-definition vci-v4-<stack>-api --query 'service.taskDefinition'
+   AWS_PROFILE=non-prod aws ecs wait services-stable --region us-west-2 --cluster vci-v4 --services vci-v4-<stack>-api
+   ```
+   Naming the task definition without a version number picks its latest version. Expect the new version's ARN (`…:task-definition/vci-v4-<stack>-api:<number>`), then the wait returning without output.
 
 ECS starts the new version alongside the old one. Migrations run first, and traffic moves over once the new version is healthy. If it never gets healthy, ECS goes back to the previous version on its own.
 
 ### Deploying a new frontend
 
-Repeat step 4.7.
+For stacks other than `dev`, repeat step 4.7.
 
 ### Creating another stack
 
@@ -461,7 +509,7 @@ Protected stacks (`dev`) can't be deleted this way. Terraform stops with `Instan
 
 | Step | Builds |
 | ---- | ------ |
-| 5 (rest) | CD workflow that deploys `dev` on every merge to `main`, CI infrastructure and dependency scans |
+| 5 (rest) | CI infrastructure and dependency scans |
 
 ## Checks run before each step
 

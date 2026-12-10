@@ -44,7 +44,7 @@ output "log_group" {
 }
 
 output "api_image_tag" {
-  description = "Tag of the API image the stack runs."
+  description = "Tag of the API image Terraform last used. Stacks that deploy from GitHub may run a newer one."
   value       = var.api_image_tag
 }
 

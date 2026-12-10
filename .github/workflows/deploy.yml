@@ -1,0 +1,149 @@
+name: Deploy
+
+# Deploys the current commit to one stack: builds and pushes the API image, rolls the API
+# service onto it, then uploads the frontend. CI calls this after its checks pass on main
+# (.github/workflows/ci.yml); it doesn't run on its own.
+#
+# The stack's names (cluster, service, bucket, …) come from the SSM parameter
+# /vci-v4/stacks/<stack>/deploy-settings, which Terraform writes. The role to sign in as is
+# the GitHub environment's AWS_ROLE_ARN secret.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment to deploy, named after the stack (for example dev)
+        type: string
+        required: true
+
+permissions: {}
+
+env:
+  AWS_REGION: us-west-2
+
+jobs:
+  deploy:
+    # ARM, like the containers on Fargate, so the image builds natively.
+    runs-on: ubuntu-24.04-arm
+    environment: ${{ inputs.environment }}
+    # One deploy per stack at a time, never cancelled halfway.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # sign in to AWS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Built before signing in to AWS: installing packages runs their install scripts, and
+      # none of them should see AWS credentials.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          # No dependency cache in a job that deploys (setup-node's advice against cache
+          # poisoning).
+          package-manager-cache: false
+
+      - name: Build the frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Read the stack's settings
+        id: stack
+        env:
+          STACK: ${{ inputs.environment }}
+        run: |
+          settings=$(aws ssm get-parameter --name "/vci-v4/stacks/$STACK/deploy-settings" --query Parameter.Value --output text)
+          for key in cluster apiService apiTaskFamily adminTaskFamily imageRepository frontendBucket cloudfrontDistributionId url; do
+            echo "$key=$(jq -r --arg key "$key" '.[$key]' <<<"$settings")" >> "$GITHUB_OUTPUT"
+          done
+          echo "image=$(jq -r .imageRepository <<<"$settings"):${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      # --- API ---
+
+      - name: Build and push the API image
+        env:
+          REPOSITORY: ${{ steps.stack.outputs.imageRepository }}
+          IMAGE: ${{ steps.stack.outputs.image }}
+        run: |
+          # Image names can't be reused, so a commit that already has one (a rerun) skips the build.
+          if aws ecr describe-images --repository-name "${REPOSITORY#*/}" --image-ids "imageTag=${IMAGE##*:}" >/dev/null 2>&1; then
+            echo "Image for this commit already exists; not rebuilding."
+            exit 0
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${REPOSITORY%%/*}"
+          docker build --platform linux/arm64 --target production -t "$IMAGE" backend
+          docker push "$IMAGE"
+
+      # Starts from the latest version of each task definition, so settings Terraform changed
+      # are kept, and only swaps the image. Also drops the fields AWS reports about a version
+      # (its number, status, …), which can't be sent back when registering a new one.
+      - name: Prepare task definitions with the new image
+        env:
+          IMAGE: ${{ steps.stack.outputs.image }}
+          API_FAMILY: ${{ steps.stack.outputs.apiTaskFamily }}
+          ADMIN_FAMILY: ${{ steps.stack.outputs.adminTaskFamily }}
+        run: |
+          for pair in "api:$API_FAMILY" "admin:$ADMIN_FAMILY"; do
+            aws ecs describe-task-definition --task-definition "${pair#*:}" --query taskDefinition \
+              | jq --arg image "$IMAGE" '
+                  .containerDefinitions |= map(.image = $image)
+                  | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities,
+                        .registeredAt, .registeredBy, .deregisteredAt)' \
+              > "${RUNNER_TEMP}/${pair%%:*}-task-definition.json"
+          done
+
+      # Waits until the new version is healthy. Fails if ECS gives up and rolls back.
+      - name: Deploy the API
+        uses: aws-actions/amazon-ecs-deploy-task-definition@a00d4d57ac0de1a99b39fe469f3d898d38717c2b # v2.6.4
+        with:
+          task-definition: ${{ runner.temp }}/api-task-definition.json
+          cluster: ${{ steps.stack.outputs.cluster }}
+          service: ${{ steps.stack.outputs.apiService }}
+          wait-for-service-stability: true
+          wait-for-minutes: 15
+
+      # Registered after the API deploy succeeds, so the database setup task runs the same code.
+      - name: Update the database setup task
+        uses: aws-actions/amazon-ecs-deploy-task-definition@a00d4d57ac0de1a99b39fe469f3d898d38717c2b # v2.6.4
+        with:
+          task-definition: ${{ runner.temp }}/admin-task-definition.json
+
+      # --- Frontend ---
+
+      # Files in assets/ have hashed names, so they're cached for a year. Everything else
+      # (index.html, icons) is checked on every visit. New files go up before old ones are
+      # removed, so visitors never load a page whose files are missing.
+      - name: Upload the frontend
+        working-directory: frontend
+        env:
+          BUCKET: ${{ steps.stack.outputs.frontendBucket }}
+          DISTRIBUTION: ${{ steps.stack.outputs.cloudfrontDistributionId }}
+        run: |
+          aws s3 sync dist/assets "s3://$BUCKET/assets" --cache-control "public,max-age=31536000,immutable" --no-progress
+          aws s3 sync dist "s3://$BUCKET" --exclude "assets/*" --cache-control "no-cache" --delete --no-progress
+          aws s3 sync dist/assets "s3://$BUCKET/assets" --delete --no-progress
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths "/*" --query Invalidation.Status --output text
+
+      # --- Check ---
+
+      - name: Check the site
+        env:
+          URL: ${{ steps.stack.outputs.url }}
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 10 "$URL/api/health"
+          echo
+          curl --fail --silent --show-error --output /dev/null "$URL/"
+          echo "Deployed ${GITHUB_SHA::12} to $URL"

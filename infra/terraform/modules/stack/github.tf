@@ -56,6 +56,12 @@ resource "aws_iam_role" "github_deploy" {
 data "aws_iam_policy_document" "github_deploy" {
   count = local.github_deploy ? 1 : 0
 
+  statement {
+    sid       = "ReadDeploySettings"
+    actions   = ["ssm:GetParameter"]
+    resources = [aws_ssm_parameter.deploy_settings[0].arn]
+  }
+
   # Push API images. Signing in to the registry can't be limited to one repository.
   statement {
     sid       = "SignInToRegistry"
@@ -135,6 +141,26 @@ data "aws_iam_policy_document" "github_deploy" {
     ]
     resources = [aws_cloudfront_distribution.frontend.arn]
   }
+}
+
+# The names the deploy workflow needs
+resource "aws_ssm_parameter" "deploy_settings" {
+  #checkov:skip=CKV2_AWS_34:Holds resource names
+  count = local.github_deploy ? 1 : 0
+
+  name        = "/${var.shared_name}/stacks/${var.name}/deploy-settings"
+  description = "Names the ${var.name} stack's deploy workflow uses"
+  type        = "String"
+  value = jsonencode({
+    cluster                  = data.aws_ecs_cluster.main.cluster_name
+    apiService               = aws_ecs_service.api.name
+    apiTaskFamily            = aws_ecs_task_definition.api.family
+    adminTaskFamily          = aws_ecs_task_definition.admin.family
+    imageRepository          = data.aws_ecr_repository.api.repository_url
+    frontendBucket           = aws_s3_bucket.frontend.bucket
+    cloudfrontDistributionId = aws_cloudfront_distribution.frontend.id
+    url                      = "https://${aws_cloudfront_distribution.frontend.domain_name}"
+  })
 }
 
 resource "aws_iam_role_policy" "github_deploy" {

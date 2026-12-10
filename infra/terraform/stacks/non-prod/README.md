@@ -22,7 +22,7 @@ Stacks listed in `protected_stacks` in `main.tf` (`dev`) can't be destroyed with
 
 ## Deploying from GitHub
 
-Stacks listed in `github_deploy_stacks` in `main.tf` (`dev`) get a role that GitHub Actions can deploy with, from the GitHub environment of the same name. Other stacks are deployed by hand. Setup is "Step 5: Deploying from GitHub" in [docs/deploy.md](../../../../docs/deploy.md).
+Stacks listed in `github_deploy_stacks` in `main.tf` (`dev`) get a role that GitHub Actions can deploy with, from the GitHub environment of the same name. Every merge to `main` that passes CI deploys `dev`. Other stacks are deployed by hand. Setup is "Step 5: Deploying from GitHub" in [docs/deploy.md](../../../../docs/deploy.md).
 
 ## Running it
 

@@ -13,7 +13,7 @@ Creates one stack: a complete, separate copy of VCI v4 with its own address, API
 | Secrets Manager secret `<shared_name>/<name>/database` | The stack's database login. Terraform generates the password and never stores it |
 | Database setup task | A one-off task that creates or drops the stack's database and login on the shared server |
 | CloudWatch log group `/ecs/<shared_name>-<name>` | Logs from the API, migrations and database setup task |
-| Deploy role `<shared_name>-<name>-github-deploy` (optional) | Lets GitHub Actions deploy the stack's API and frontend. See below |
+| Deploy role `<shared_name>-<name>-github-deploy` and SSM parameter `/<shared_name>/stacks/<name>/deploy-settings` (optional) | Let GitHub Actions deploy the stack's API and frontend. See below |
 
 ## How a task starts
 
@@ -23,6 +23,12 @@ Each API task has two containers from the same image:
 2. `api` starts only if `migrate` succeeded.
 
 So every deploy brings the database up to date first, and a failed migration stops the deploy while the previous version keeps running. Migrations take a database lock, so two tasks starting together take turns.
+
+## Who decides which version runs
+
+Terraform creates the task definitions (the containers' image and settings), but it doesn't switch the service to new versions of them. Deploys do that: GitHub Actions on stacks that deploy from GitHub, `aws ecs update-service` on others ([docs/deploy.md](../../../../docs/deploy.md)). Otherwise every `terraform apply` would put back the version Terraform last created, undoing newer deploys.
+
+So a Terraform change to a task definition, such as a new environment variable, takes effect on the next deploy.
 
 The containers' file systems are read-only apart from `/tmp`, and they connect to Postgres with encryption and certificate checks.
 
@@ -40,13 +46,15 @@ With `github_repository` set, the stack gets a role that GitHub Actions can use,
 
 The role can push API images, register new versions of the stack's task definitions, update its API service, upload its frontend and clear its CloudFront cache. It can't change infrastructure or touch other stacks.
 
+The deploy workflow ([.github/workflows/deploy.yml](../../../../.github/workflows/deploy.yml)) reads the stack's names (cluster, service, bucket, CloudFront distribution, address) from the SSM parameter `/<shared_name>/stacks/<name>/deploy-settings`. Each deploy starts from the latest version of each task definition and only swaps the image.
+
 ## Inputs
 
 | Name | Default | Description |
 |---|---|---|
 | `name` | | Stack name: 2–20 lowercase letters, digits and hyphens. Can't be `default` |
 | `shared_name` | `vci-v4` | Name of the account's shared resources |
-| `api_image_tag` | | API image tag to run. Must exist in the registry |
+| `api_image_tag` | | API image tag for the task definitions Terraform creates. Must exist in the registry |
 | `protected` | `false` | Terraform refuses to destroy the stack, and its bucket isn't emptied on destroy |
 | `use_spot` | `false` | Run the API on Fargate Spot (cheaper; AWS can stop it, and ECS starts a new one) |
 | `api_cpu` | `256` | CPU units for the API task (1024 = one vCPU) |
@@ -64,7 +72,7 @@ The role can push API images, register new versions of the stack's task definiti
 | `frontend_bucket` | Where to upload the built React app |
 | `ecs_cluster_name`, `api_service_name` | For restarting the API |
 | `log_group` | Where the logs are |
-| `api_image_tag` | The image tag the stack runs |
+| `api_image_tag` | The image tag Terraform last used. Stacks that deploy from GitHub may run a newer one |
 | `database_name` | The stack's database and login name |
 | `create_database_command`, `drop_database_command` | AWS CLI commands for the database setup task |
 | `github_deploy_role_arn` | The deploy role, for the GitHub environment's `AWS_ROLE_ARN` secret (`null` without `github_repository`) |

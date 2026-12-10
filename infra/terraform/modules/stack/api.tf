@@ -217,6 +217,13 @@ resource "aws_ecs_service" "api" {
 
   # The target group must be attached to the listener before a service can use it.
   depends_on = [aws_lb_listener_rule.api]
+
+  # Deploys choose which task definition version runs: GitHub Actions on stacks that deploy
+  # from GitHub, `aws ecs update-service` on others (docs/deploy.md). Without this, the next
+  # apply would switch the service back to the version Terraform created.
+  lifecycle {
+    ignore_changes = [task_definition]
+  }
 }
 
 # --- Database setup task ---

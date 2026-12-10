@@ -20,7 +20,7 @@ variable "shared_name" {
 }
 
 variable "api_image_tag" {
-  description = "Tag of the API image in the registry to run, such as a git commit hash."
+  description = "Tag of the API image in the registry for the task definitions Terraform creates, such as a git commit hash. Deploys decide which version the service runs."
   type        = string
 }
 
