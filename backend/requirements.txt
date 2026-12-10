@@ -1,3 +1,11 @@
+# Packages the backend uses directly. constraints.txt pins these and everything they pull
+# in, so every install gets the versions the tests passed with:
+#   pip install -r requirements-dev.txt -c constraints.txt
+#
+# To update: change versions here, then in a new, empty virtual environment run
+#   pip install -r requirements-dev.txt     (no -c, so pip picks the newest allowed versions)
+#   pytest
+#   pip freeze > constraints.txt
 fastapi==0.143.0
 uvicorn[standard]==0.54.0
 sqlalchemy==2.1.4
