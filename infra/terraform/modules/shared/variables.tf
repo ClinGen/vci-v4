@@ -44,3 +44,8 @@ variable "image_retention_count" {
   type        = number
   default     = 100
 }
+
+variable "create_github_oidc_provider" {
+  description = "Create the account's GitHub Actions sign-in (OIDC provider). Set false if IAM → Identity providers already lists token.actions.githubusercontent.com; an account can only have one."
+  type        = bool
+}

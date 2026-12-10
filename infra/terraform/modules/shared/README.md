@@ -15,8 +15,9 @@ Needs the account's network (see [`modules/network`](../network)), which it find
 | Internal load balancer `<name>` | Sends each request to the right stack by hostname. Unknown hostnames get a 404 |
 | CloudFront VPC origin `<name>` | The private connection from CloudFront to the load balancer, used by every stack |
 | SSM parameter `/<name>/shared/cloudfront-vpc-origin-id` | The VPC origin's ID, for stack folders to read |
+| GitHub sign-in (IAM OIDC identity provider) | Lets GitHub Actions sign in with short-lived tokens instead of stored keys. It trusts no workflow by itself; each stack's deploy role says which repository and environment may use it. Optional, because an account can only have one |
 
-The database server and load balancer are protected from deletion.
+The database server, load balancer and GitHub sign-in are protected from deletion.
 
 ## Inputs
 
@@ -30,6 +31,7 @@ The database server and load balancer are protected from deletion.
 | `db_backup_retention_days` | `7` | Days to keep automated backups |
 | `log_retention_days` | `30` | Days to keep database logs |
 | `image_retention_count` | `100` | Number of recent images to keep. Keep it above what any running stack might still use |
+| `create_github_oidc_provider` | | Create the GitHub sign-in. `false` if IAM → Identity providers already lists `token.actions.githubusercontent.com` |
 
 ## Outputs
 

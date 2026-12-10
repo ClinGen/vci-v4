@@ -62,3 +62,8 @@ output "drop_database_command" {
   description = "AWS CLI command that drops the stack's database and login. Refused for protected stacks."
   value       = replace(local.admin_task_command, "ACTION", "drop-database")
 }
+
+output "github_deploy_role_arn" {
+  description = "Role GitHub Actions uses to deploy this stack (null when github_repository isn't set)."
+  value       = local.github_deploy ? aws_iam_role.github_deploy[0].arn : null
+}

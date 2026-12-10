@@ -1,0 +1,27 @@
+name: AWS sign-in check
+
+# Checks that GitHub Actions can sign in to AWS as the dev deploy role, without deploying
+# anything. Run it by hand: Actions → AWS sign-in check → Run workflow (from main).
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # The dev environment holds the AWS_ROLE_ARN secret and only allows main. The job's
+    # token names this environment, which is what the role accepts.
+    environment: dev
+    permissions:
+      id-token: write # ask GitHub for a signed token
+    steps:
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-west-2
+          mask-aws-account-id: true
+
+      - name: Show the role
+        run: aws sts get-caller-identity --query Arn --output text

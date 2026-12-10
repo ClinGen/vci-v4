@@ -349,6 +349,62 @@ Steps 1–3 must be applied first. Run every command from the repository root un
    ```
    Expect `No changes. Your infrastructure matches the configuration.`
 
+## Step 5: Deploying from GitHub
+
+Lets GitHub Actions deploy the `dev` stack without storing AWS keys in GitHub. This part sets up how GitHub signs in and checks that it works; the deploy workflow comes next.
+
+How it works: when a workflow job runs, GitHub gives it a token that says which repository and GitHub environment the job belongs to, and signs it. AWS checks the signature with the account's **GitHub sign-in** (an IAM OIDC identity provider), and the stack's **deploy role** only accepts tokens for `ClinGen/vci-v4`'s `dev` environment. The job then gets AWS credentials that expire within an hour. The `dev` environment's settings in GitHub decide which branches can use it. See [GitHub's guide](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws) and [AWS's](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html).
+
+The deploy role can push API images, start new versions of the `dev` API and upload the `dev` frontend. It can't change infrastructure or touch other stacks.
+
+1. **Check whether the account already has a GitHub sign-in.** In the AWS console, go to **IAM → Identity providers**. An account can only have one for GitHub.
+   - **If `token.actions.githubusercontent.com` isn't listed,** carry on. `create_github_oidc_provider = true` in `infra/terraform/accounts/non-prod/shared/main.tf` creates it.
+   - **If it's listed,** something else already uses it. Set `create_github_oidc_provider = false` there and commit. The stack finds the existing one either way.
+
+2. **Create the GitHub sign-in:**
+   ```bash
+   cd infra/terraform/accounts/non-prod/shared
+   AWS_PROFILE=non-prod terraform plan -out=shared.tfplan
+   ```
+   Expect exactly **`Plan: 1 to add, 0 to change, 0 to destroy.`**: `module.shared.aws_iam_openid_connect_provider.github[0]`. With `create_github_oidc_provider = false`, expect `No changes` instead and skip the apply.
+
+   **Stop if** anything says `change` or `destroy`.
+   ```bash
+   AWS_PROFILE=non-prod terraform apply shared.tfplan && rm shared.tfplan
+   ```
+   Expect `Apply complete! Resources: 1 added, 0 changed, 0 destroyed.` If it fails with `EntityAlreadyExists`, the account already has one; go back to 5.1.
+
+3. **Create the `dev` deploy role.** The plan keeps the image `dev` runs now:
+   ```bash
+   cd ../../../stacks/non-prod
+   AWS_PROFILE=non-prod terraform workspace select dev
+   AWS_PROFILE=non-prod terraform plan -var="api_image_tag=$(AWS_PROFILE=non-prod terraform output -raw api_image_tag)" -out=dev.tfplan
+   ```
+   Expect exactly **`Plan: 2 to add, 0 to change, 0 to destroy.`**: the role `vci-v4-dev-github-deploy` and its policy `deploy-app-and-frontend`.
+
+   **Stop if:**
+   - **anything says `change` or `destroy`**
+   - **an error mentions `aws_iam_openid_connect_provider`:** the GitHub sign-in doesn't exist; finish 5.2
+   ```bash
+   AWS_PROFILE=non-prod terraform apply dev.tfplan && rm dev.tfplan
+   AWS_PROFILE=non-prod terraform output -raw github_deploy_role_arn
+   ```
+   Expect `Apply complete! Resources: 2 added, 0 changed, 0 destroyed.`, then the role's ARN (`arn:aws:iam::…:role/vci-v4-dev-github-deploy`). Keep it for the next step.
+
+4. **Create the `dev` environment in GitHub.** On GitHub, in the repository's **Settings → Environments**, choose **New environment** and name it `dev`. The name must match the stack's. Then:
+   - **Deployment branches and tags:** choose **Selected branches and tags**, then **Add deployment branch or tag rule**, and enter `main`. Jobs on any other branch can't use the environment, so they can't get the role.
+   - **Environment secrets:** choose **Add environment secret**, name it `AWS_ROLE_ARN`, and paste the ARN from 5.3. The ARN isn't a password, but it contains the account ID, and GitHub hides secret values in the public workflow logs.
+   - **Required reviewers:** leave this off, so merges to `main` deploy right away.
+
+5. **Check that GitHub can sign in.** Merge the change that adds `.github/workflows/aws-sign-in-check.yml` into `main`. Then on GitHub, go to **Actions → AWS sign-in check → Run workflow**, keep **Branch: main**, and run it. It signs in and prints the role it got, without deploying anything.
+
+   Expect both steps to pass, and **Show the role** to print `arn:aws:sts::***:assumed-role/vci-v4-dev-github-deploy/GitHubActions`. The `***` is the account ID, hidden.
+
+   **If it fails:**
+   - **`Not authorized to perform sts:AssumeRoleWithWebIdentity`:** GitHub's token didn't match what the role accepts. Check that the environment is named exactly `dev` and that `AWS_ROLE_ARN` is the ARN from 5.3. If both are right, paste the log: the organization may use GitHub's newer token format, which the role would need to accept.
+   - **`Branch "…" is not allowed to deploy to dev`:** run it from `main`.
+   - **`Credentials could not be loaded`:** the `AWS_ROLE_ARN` secret is missing or isn't in the `dev` environment.
+
 ## Working with stacks
 
 Every command below runs in `infra/terraform/stacks/non-prod`. Check which stack you're on first:
@@ -405,7 +461,7 @@ Protected stacks (`dev`) can't be deleted this way. Terraform stops with `Instan
 
 | Step | Builds |
 | ---- | ------ |
-| 5 | GitHub deploy role, CD workflow that deploys `dev` on every merge to `main`, CI infrastructure and dependency scans |
+| 5 (rest) | CD workflow that deploys `dev` on every merge to `main`, CI infrastructure and dependency scans |
 
 ## Checks run before each step
 

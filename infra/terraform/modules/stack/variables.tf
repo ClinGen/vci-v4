@@ -59,3 +59,14 @@ variable "log_retention_days" {
   type        = number
   default     = 30
 }
+
+variable "github_repository" {
+  description = "GitHub repository (owner/name) that may deploy this stack from its GitHub environment of the same name, such as ClinGen/vci-v4. Null: no deploys from GitHub."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_repository == null || can(regex("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$", var.github_repository))
+    error_message = "Use the owner/name form, such as ClinGen/vci-v4."
+  }
+}

@@ -19,4 +19,7 @@ module "shared" {
 
   name              = "vci-v4"
   db_instance_class = "db.t4g.micro"
+
+  # IAM → Identity providers had no token.actions.githubusercontent.com entry.
+  create_github_oidc_provider = true
 }

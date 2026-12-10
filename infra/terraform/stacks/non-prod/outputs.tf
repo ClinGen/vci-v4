@@ -47,3 +47,8 @@ output "drop_database_command" {
   description = "AWS CLI command that drops the stack's database and login."
   value       = module.stack.drop_database_command
 }
+
+output "github_deploy_role_arn" {
+  description = "Role GitHub Actions uses to deploy this stack (null for stacks not in github_deploy_stacks)."
+  value       = module.stack.github_deploy_role_arn
+}

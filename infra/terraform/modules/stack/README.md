@@ -13,6 +13,7 @@ Creates one stack: a complete, separate copy of VCI v4 with its own address, API
 | Secrets Manager secret `<shared_name>/<name>/database` | The stack's database login. Terraform generates the password and never stores it |
 | Database setup task | A one-off task that creates or drops the stack's database and login on the shared server |
 | CloudWatch log group `/ecs/<shared_name>-<name>` | Logs from the API, migrations and database setup task |
+| Deploy role `<shared_name>-<name>-github-deploy` (optional) | Lets GitHub Actions deploy the stack's API and frontend. See below |
 
 ## How a task starts
 
@@ -33,6 +34,12 @@ Terraform runs outside the VPC and can't reach the database server, so the datab
 
 The `create_database_command` and `drop_database_command` outputs print the AWS CLI command for each.
 
+## Deploying from GitHub
+
+With `github_repository` set, the stack gets a role that GitHub Actions can use, but only from a job in that repository that uses the GitHub environment named after the stack (for example `dev`). The environment's settings in GitHub decide which branches can deploy. It uses the account's GitHub sign-in from [`modules/shared`](../shared).
+
+The role can push API images, register new versions of the stack's task definitions, update its API service, upload its frontend and clear its CloudFront cache. It can't change infrastructure or touch other stacks.
+
 ## Inputs
 
 | Name | Default | Description |
@@ -46,6 +53,7 @@ The `create_database_command` and `drop_database_command` outputs print the AWS 
 | `api_memory` | `512` | Memory for the API task, in MB |
 | `api_desired_count` | `1` | Number of API containers |
 | `log_retention_days` | `30` | Days to keep logs |
+| `github_repository` | `null` | Repository (`owner/name`) that may deploy the stack from GitHub. `null`: no deploy role |
 
 ## Outputs
 
@@ -59,6 +67,7 @@ The `create_database_command` and `drop_database_command` outputs print the AWS 
 | `api_image_tag` | The image tag the stack runs |
 | `database_name` | The stack's database and login name |
 | `create_database_command`, `drop_database_command` | AWS CLI commands for the database setup task |
+| `github_deploy_role_arn` | The deploy role, for the GitHub environment's `AWS_ROLE_ARN` secret (`null` without `github_repository`) |
 
 ## Used by
 
