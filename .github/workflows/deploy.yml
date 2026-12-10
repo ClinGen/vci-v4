@@ -14,6 +14,10 @@ on:
         description: GitHub environment to deploy, named after the stack (for example dev)
         type: string
         required: true
+    secrets:
+      AWS_ROLE_ARN:
+        description: Role to sign in as, the GitHub environment's AWS_ROLE_ARN secret
+        required: true
 
 permissions: {}
 
