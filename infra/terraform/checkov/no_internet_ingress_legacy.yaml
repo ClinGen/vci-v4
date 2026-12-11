@@ -1,0 +1,38 @@
+# The same rule for the older ways of writing security group rules: inline ingress blocks in
+# aws_security_group, and aws_security_group_rule.
+metadata:
+  id: "CKV2_VCI_2"
+  name: "Ensure older-style security group rules don't allow the whole internet"
+  category: "NETWORKING"
+definition:
+  and:
+    - not:
+        cond_type: attribute
+        resource_types: [aws_security_group, aws_security_group_rule]
+        attribute: "ingress.*.cidr_blocks"
+        operator: contains
+        value: "0.0.0.0/0"
+    - not:
+        cond_type: attribute
+        resource_types: [aws_security_group, aws_security_group_rule]
+        attribute: "ingress.*.ipv6_cidr_blocks"
+        operator: contains
+        value: "::/0"
+    - not:
+        and:
+          - cond_type: attribute
+            resource_types: [aws_security_group_rule]
+            attribute: type
+            operator: equals
+            value: ingress
+          - or:
+              - cond_type: attribute
+                resource_types: [aws_security_group_rule]
+                attribute: cidr_blocks
+                operator: contains
+                value: "0.0.0.0/0"
+              - cond_type: attribute
+                resource_types: [aws_security_group_rule]
+                attribute: ipv6_cidr_blocks
+                operator: contains
+                value: "::/0"

@@ -1,0 +1,18 @@
+# Nothing in a VCI v4 account accepts traffic from the whole internet: the load balancer only
+# accepts CloudFront, the API only the load balancer, the database only the API.
+metadata:
+  id: "CKV2_VCI_1"
+  name: "Ensure security group ingress rules don't allow the whole internet"
+  category: "NETWORKING"
+definition:
+  and:
+    - cond_type: attribute
+      resource_types: [aws_vpc_security_group_ingress_rule]
+      attribute: cidr_ipv4
+      operator: not_equals
+      value: "0.0.0.0/0"
+    - cond_type: attribute
+      resource_types: [aws_vpc_security_group_ingress_rule]
+      attribute: cidr_ipv6
+      operator: not_equals
+      value: "::/0"

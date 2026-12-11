@@ -88,6 +88,7 @@ Every pull request and every push to `main` runs the CI workflow in `.github/wor
 
 - **Backend:** `just test` runs pytest against a separate `vci_test` database on the local Postgres, so your development data is never touched. The suite rebuilds the test database from the migrations, checks that every migration can be undone, fails if a model changed without a migration, and checks the rules the database enforces (uniqueness, allowed values, the append-only audit table). Each test runs in a transaction that is rolled back afterward.
 - **Frontend:** `npm run lint`, `npm test` and `npm run build` (which type-checks) in `frontend/`. `npm test` runs the Vitest suite for the SVCv4 scoring rules in `src/lib/scoring.test.ts`; each expected value is labeled with its source so curators can review it. All scoring rules live in `src/lib/scoring.ts`; don't define them in components.
+- **Security scans:** CI also fails on high or critical vulnerabilities in the frontend's packages (`npm audit`) and, when a fix exists, in the production image (Trivy), and on insecure Terraform settings (checkov).
 - **Install scripts:** npm 11 doesn't run packages' install scripts unless they're approved. `package.json` records under `allowScripts` that esbuild's and Tailwind's scripts are denied; neither is needed, because both ship their native binaries as separate packages.
 
 New features come with tests: API tests in `backend/tests/` for each endpoint, and a test for each new database rule.

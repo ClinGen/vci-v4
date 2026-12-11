@@ -24,6 +24,7 @@ accounts/<account>/      Things that exist once per AWS account (non-prod, prod)
   shared/                Creates that account's shared resources
   backend.hcl.example    Template for the state bucket name
 stacks/<account>/        Creates that account's stacks, one Terraform workspace per stack
+checkov/                 Our own checkov rules, run by CI alongside checkov's built-in ones
 ```
 
 More folders are added as the infrastructure grows; `docs/deploy.md` lists what's built and what's next.
@@ -41,5 +42,5 @@ Follow [docs/deploy.md](../../docs/deploy.md). It covers installing the tools, c
 - **Versions:** each folder pins the AWS provider in `versions.tf`, and `.terraform.lock.hcl` records the exact version and checksums. Commit lock files.
 - **Account guard:** each folder only runs against the account ID in its `terraform.tfvars`.
 - **Tags:** every resource gets `Project = "vci-v4"`, `ManagedBy = "terraform"` and the account name, set once in each folder's provider block.
-- **Checks:** run `terraform fmt`, `terraform validate` and a [checkov](https://www.checkov.io) scan before opening a pull request. A skipped checkov rule is written next to the resource with its reason.
+- **Checks:** CI runs `terraform fmt -check`, `terraform validate` in every folder, and a [checkov](https://www.checkov.io) security scan on each pull request (the `terraform` job in `.github/workflows/ci.yml`). Run `terraform fmt -recursive` before pushing. A skipped checkov rule is written next to the resource with its reason.
 - **Changes:** every infrastructure change goes through a pull request. Don't change Terraform-managed resources in the AWS console; the next plan would undo it.

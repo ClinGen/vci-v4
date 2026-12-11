@@ -88,7 +88,7 @@ jobs:
             exit 0
           fi
           aws ecr get-login-password | docker login --username AWS --password-stdin "${REPOSITORY%%/*}"
-          docker build --platform linux/arm64 --target production -t "$IMAGE" backend
+          docker build --pull --platform linux/arm64 --target production -t "$IMAGE" backend
           docker push "$IMAGE"
 
       # Starts from the latest version of each task definition, so settings Terraform changed
