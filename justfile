@@ -44,3 +44,7 @@ logs:
 # Start the frontend dev server
 frontend-dev:
     cd frontend && npm run dev
+
+# Create, deploy or delete an AWS stack, e.g. AWS_PROFILE=<profile> just stack deploy test1 (see infra/stack.sh)
+stack *args:
+    infra/stack.sh {{args}}
