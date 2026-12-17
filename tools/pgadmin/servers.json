@@ -1,0 +1,14 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "VCI local",
+      "Group": "Servers",
+      "Host": "db",
+      "Port": 5432,
+      "MaintenanceDB": "vci",
+      "Username": "vci",
+      "SSLMode": "disable",
+      "PassFile": "/var/lib/pgadmin/.pgpass"
+    }
+  }
+}

@@ -7,9 +7,9 @@ default:
 up:
     docker compose up -d
 
-# Stop containers (keeps database data)
+# Stop containers, pgAdmin included (keeps database data)
 down:
-    docker compose down
+    docker compose --profile tools down
 
 # Apply all migrations
 migrate:
@@ -25,7 +25,7 @@ db-check:
 
 # Delete the local database and rebuild it from migrations
 db-reset:
-    docker compose down -v
+    docker compose --profile tools down -v
     docker compose up -d
     docker compose run --rm api alembic upgrade head
 
@@ -36,6 +36,11 @@ test *args:
 # Open a SQL shell on the local database
 psql:
     docker compose exec db psql -U vci -d vci
+
+# Open pgAdmin, a database browser at http://localhost:5050
+db-gui:
+    docker compose --profile tools up -d pgadmin
+    @echo "pgAdmin: http://localhost:5050 (Servers > VCI local). Stop it with: just down"
 
 # Follow API logs
 logs:

@@ -31,10 +31,11 @@ backend/
     db/models/         SQLAlchemy models, one file per table
     db/vocab.py        Allowed values: statuses, results, sections, evidence kinds
     api/               API routes, one file per resource
+    external/          Clients for outside services (Allele Registry, …), cached in Postgres
     schemas/           Pydantic request and response models
   alembic/versions/    Database migrations
   tests/               pytest suite
-  shared/providers/    Old Allele Registry and ClinVar clients, kept as reference for Phase 2
+  shared/providers/    Old ClinVar client, kept as reference for Phase 2
 frontend/
   src/lib/scoring.ts   SVCv4 point calculations for every evidence code
   src/components/tabs/ One folder per curation section
@@ -43,7 +44,8 @@ docs/
   deploy.md            Setting up AWS and deploying, step by step
 infra/terraform/       AWS infrastructure as code
 .github/workflows/     CI checks, and the deploy to the dev stack
-compose.yaml           Local Postgres and API
+compose.yaml           Local Postgres and API (plus optional pgAdmin)
+tools/pgadmin/         pgAdmin's connection to the local database
 justfile               Shortcuts for the commands below
 ```
 
@@ -65,11 +67,12 @@ The API reloads when you edit files in `backend/`. Interactive API docs are at h
 |------|---------|----------|
 | Start everything | `docker compose up -d` | `just up` |
 | Run backend tests | `docker compose run --rm api pytest` | `just test` |
-| Stop (keeps data) | `docker compose down` | `just down` |
+| Stop (keeps data) | `docker compose --profile tools down` | `just down` |
 | Apply migrations | `docker compose run --rm api alembic upgrade head` | `just migrate` |
 | SQL shell | `docker compose exec db psql -U vci -d vci` | `just psql` |
+| Browse the database in pgAdmin (http://localhost:5050) | `docker compose --profile tools up -d pgadmin` | `just db-gui` |
 | API logs | `docker compose logs -f api` | `just logs` |
-| Wipe and rebuild the database | `docker compose down -v`, then start and migrate | `just db-reset` |
+| Wipe and rebuild the database | `docker compose --profile tools down -v`, then start and migrate | `just db-reset` |
 
 ### Frontend
 

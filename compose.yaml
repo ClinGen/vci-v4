@@ -33,5 +33,26 @@ services:
       db:
         condition: service_healthy
 
+  # Optional database browser: just db-gui, then http://localhost:5050
+  pgadmin:
+    image: dpage/pgadmin4:9.19.0
+    profiles: [tools] # not started by `docker compose up`
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: vci-local-only
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+      PGPASS_FILE: /pgadmin4/pgpass
+    ports:
+      - "127.0.0.1:5050:80"
+    volumes:
+      - ./tools/pgadmin/servers.json:/pgadmin4/servers.json:ro
+      - ./tools/pgadmin/pgpass:/pgadmin4/pgpass:ro
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   db_data:
+  pgadmin_data:
