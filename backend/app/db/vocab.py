@@ -36,6 +36,16 @@ class CodeStatus(StrEnum):
     NOT_APPLICABLE = "na"
 
 
+class ExternalSource(StrEnum):
+    """Outside services whose responses the API caches in external_responses."""
+
+    ALLELE_REGISTRY = "allele_registry"
+    GNOMAD = "gnomad"
+    ENSEMBL_VEP = "ensembl_vep"
+    LDH = "ldh"
+    CLINVAR = "clinvar"
+
+
 class EvidenceKind(StrEnum):
     PROBAND = "proband"
     CASE_CONTROL = "case_control"

@@ -1,10 +1,20 @@
 """Rules the database enforces on its own, even if application code is wrong."""
 
+from datetime import UTC, datetime
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from app.db.models import AuditEvent, Classification, CodeAssessment, Disease, User, Variant
+from app.db.models import (
+    AuditEvent,
+    Classification,
+    CodeAssessment,
+    Disease,
+    ExternalResponse,
+    User,
+    Variant,
+)
 
 
 @pytest.fixture
@@ -115,3 +125,25 @@ def test_audit_events_are_append_only(db, records, statement):
     with pytest.raises(DBAPIError, match="append-only"):
         with db.begin_nested():
             db.execute(text(statement))
+
+
+def cached_response(**overrides) -> ExternalResponse:
+    values = {
+        "source": "allele_registry",
+        "request_key": "CA015944",
+        "body": {},
+        "expires_at": datetime.now(UTC),
+    }
+    return ExternalResponse(**(values | overrides))
+
+
+def test_external_responses_only_come_from_known_sources(db):
+    with pytest.raises(IntegrityError, match="ck_external_responses_source"):
+        add(db, cached_response(source="somewhere_else"))
+
+
+def test_one_cached_response_per_source_and_key(db):
+    add(db, cached_response())
+    add(db, cached_response(source="clinvar"))
+    with pytest.raises(IntegrityError, match="uq_external_responses_source_request_key"):
+        add(db, cached_response())

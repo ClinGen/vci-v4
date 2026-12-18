@@ -1,11 +1,9 @@
-// Client-side resolver for turning a ClinGen canonical allele ID (CAID,
-// e.g. "CA000174") into the cross-referenced IDs the rest of the app
-// needs -- built against the ClinGen Allele Registry's public, no-auth
-// "/allele/{CAID}" endpoint.
+// Turns a ClinGen canonical allele ID (CAID, e.g. "CA015944") into the
+// cross-referenced IDs the rest of the app needs. Asks our API, which fetches
+// the ClinGen Allele Registry's record and caches it
+// (backend/app/api/external.py).
 //
-// Reference: https://reg.clinicalgenome.org/doc/AlleleRegistry_1.01.xx_api_v1.pdf
-
-import { viaProxy } from "./apiProxyConfig";
+// Registry API: https://reg.clinicalgenome.org/doc/AlleleRegistry_1.01.xx_api_v1.pdf
 
 const ALLELE_REGISTRY_BASE = "https://reg.clinicalgenome.org";
 const CAID_PATTERN = /^CA[0-9]+$/i;
@@ -21,9 +19,9 @@ export class VariantResolverError extends Error {
 // --- Allele Registry response shape (partial) ---
 
 interface AlleleRegistryExternalRecord {
-  variationId?: number;
-  preferredName?: string | string[];
-  rs?: number;
+  variationId?: number; // ClinVarVariations
+  preferredName?: string | string[]; // ClinVarAlleles
+  rs?: number; // dbSNP
 }
 
 interface AlleleRegistryGenomicAllele {
@@ -56,21 +54,24 @@ export interface ResolvedVariant {
   raw: AlleleRegistryResponse;
 }
 
-// externalRecords is keyed by source name (ClinVar, dbSNP, gnomAD, ...),
-// each an array of records whose shape varies by source -- this pulls out
-// just the handful of fields the rest of the app currently needs.
-function extractExternalRecords(externalRecords: Record<string, AlleleRegistryExternalRecord[]> = {}): {
+// externalRecords is keyed by source name (ClinVarVariations,
+// ClinVarAlleles, dbSNP, gnomAD_4, ...), each an array of records whose
+// shape varies by source. This pulls out the few fields the app needs:
+// ClinVar's variation ID and its preferred name come from two different
+// sources.
+export function extractExternalRecords(externalRecords: Record<string, AlleleRegistryExternalRecord[]> = {}): {
   clinvarId: string | null;
   clinvarPreferredName: string | null;
   rsid: string | null;
 } {
-  const clinvar = externalRecords.ClinVar?.[0];
+  const variation = externalRecords.ClinVarVariations?.[0];
+  const allele = externalRecords.ClinVarAlleles?.[0];
   const dbsnp = externalRecords.dbSNP?.[0];
   return {
-    clinvarId: clinvar?.variationId ? String(clinvar.variationId) : null,
-    clinvarPreferredName: Array.isArray(clinvar?.preferredName)
-      ? clinvar.preferredName[0] || null
-      : clinvar?.preferredName || null,
+    clinvarId: variation?.variationId ? String(variation.variationId) : null,
+    clinvarPreferredName: Array.isArray(allele?.preferredName)
+      ? allele.preferredName[0] || null
+      : allele?.preferredName || null,
     rsid: dbsnp?.rs ? `rs${dbsnp.rs}` : null,
   };
 }
@@ -111,28 +112,27 @@ export async function resolveVariantByCaid(caidInput: string): Promise<ResolvedV
     throw new VariantResolverError(`"${caidInput}" doesn't look like a CAID -- expected a format like CA000174.`);
   }
 
-  const url = `${ALLELE_REGISTRY_BASE}/allele/${caid}`;
   let response: Response;
   try {
-    response = await fetch(viaProxy(url), { headers: { Accept: "application/json" } });
+    response = await fetch(`/api/external/allele-registry/${caid}`, { headers: { Accept: "application/json" } });
   } catch (err) {
-    throw new VariantResolverError(
-      "Couldn't reach the ClinGen Allele Registry -- this may be a network/CORS issue rather than a problem with the CAID.",
-      err,
-    );
+    throw new VariantResolverError("Couldn't reach the VCI server. Check your connection and try again.", err);
   }
   if (response.status === 404) {
     throw new VariantResolverError(`${caid} wasn't found in the ClinGen Allele Registry.`);
   }
+  if (response.status === 502) {
+    throw new VariantResolverError("The ClinGen Allele Registry didn't respond. Try again in a minute.");
+  }
   if (!response.ok) {
-    throw new VariantResolverError(`Allele Registry returned an error (HTTP ${response.status}).`);
+    throw new VariantResolverError(`The lookup failed (HTTP ${response.status}).`);
   }
 
   let data: AlleleRegistryResponse;
   try {
     data = await response.json();
   } catch (err) {
-    throw new VariantResolverError("Allele Registry response wasn't valid JSON.", err);
+    throw new VariantResolverError("The lookup returned something that isn't JSON.", err);
   }
 
   const { clinvarId, clinvarPreferredName, rsid } = extractExternalRecords(data.externalRecords);

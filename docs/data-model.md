@@ -33,6 +33,7 @@ Where each kind of data lives:
 | The outcome for each evidence code: status, points, override, comment | `code_assessments` |
 | Repeated entries: probands, case-control studies, functional evidence, informative variants | `evidence_items` |
 | Everything that happened, in order | `audit_events` |
+| Responses from outside services (Allele Registry, gnomAD, …), cached | `external_responses` |
 
 ## Conventions
 
@@ -71,7 +72,7 @@ One row per variant, shared by every affiliation that classifies it.
 | chromosome, position, ref, alt | text, bigint, text, text, all null | GRCh38. Null for variants that don't fit this shape |
 | created_at, updated_at | timestamptz | |
 
-External data (gnomAD, VEP, ClinVar) is not stored here. It gets its own cache in Phase 2.
+External data (gnomAD, VEP, ClinVar) is not stored here; see [external_responses](#external_responses).
 
 ### diseases
 
@@ -189,6 +190,21 @@ The rules are enforced three ways:
 
 Events are written when a curator saves, not on every keystroke or autosave. With changed-fields-only payloads, an event is roughly 0.5–2 KB. A heavily worked classification of about 1,000 events comes to about 1 MB.
 
+### external_responses
+
+Cached responses from outside services. Only a cache: any row can be deleted, and the next request fetches it again. Not classification data, so not audited.
+
+| Column | Type | Notes |
+|--------|------|-------|
+| id | uuid PK | |
+| source | text, not null | `allele_registry`, `gnomad`, `ensembl_vep`, `ldh`, `clinvar` |
+| request_key | text, not null | What was asked for, e.g. a CAID. Unique per source |
+| body | jsonb, not null | The service's response, unchanged |
+| expires_at | timestamptz, not null | When it must be fetched again. Each source sets its own cache time |
+| created_at, updated_at | timestamptz | `updated_at` is when it was last fetched |
+
+When a service is down, the API returns the expired copy if it has one. "Not found" answers aren't cached.
+
 ## JSONB or a column?
 
 A field becomes a real column when we filter, join, sort, enforce uniqueness or report on it. Everything else that comes from a form lives in JSONB.
@@ -222,7 +238,6 @@ Publishing transforms our data into the [SVCv4 model](https://github.com/clingen
 
 | Table | Phase | Purpose |
 |-------|-------|---------|
-| `external_responses` | 2 | Cached gnomAD, VEP, ClinVar, Allele Registry and LDH responses with expiry |
 | `cspecs` | 2 | CSpec documents as received, one row per version |
 | `notes` | 3 | Internal notes on the Audit Trail tab, threaded, tagged by code and source |
 | `literature_reviews` | 3 | Review status of candidate papers per classification |

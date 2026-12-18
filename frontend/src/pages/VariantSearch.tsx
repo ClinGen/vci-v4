@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { AlertTriangle, Search } from "lucide-react"
 import { Button } from "../components/ui/Button"
+import { resolveVariantByCaid, type ResolvedVariant } from "../lib/variantResolver"
 
 const SUGGESTED_CAID = "CA015944"
 
@@ -11,12 +12,6 @@ const SUGGESTED_VARIANTS = [
   { caid: "CA415078874", label: "nonsense" },
 ]
 
-interface ResolvedVariant {
-  caid: string
-  communityStandardTitle?: string
-  geneSymbol?: string
-}
-
 export default function VariantSearch() {
   const navigate = useNavigate()
   const [caidInput, setCaidInput] = useState(SUGGESTED_CAID)
@@ -24,26 +19,12 @@ export default function VariantSearch() {
   const [error, setError] = useState("")
   const [resolved, setResolved] = useState<ResolvedVariant | null>(null)
 
-  const API_BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000"
-
   const handleLookup = async () => {
     if (!caidInput.trim()) return
     setStatus("loading")
     setError("")
     try {
-      const res = await fetch(`${API_BASE_URL}/variant-lookup?id=${caidInput.trim()}`)
-      if (res.status === 404) {
-        setStatus("error")
-        setError("Variant not found in the registry.")
-        return
-      }
-      if (!res.ok) throw new Error("Network error")
-      const data = await res.json()
-      setResolved({
-        caid: caidInput.trim().toUpperCase(),
-        communityStandardTitle: data.communityStandardTitle || data.hgvs || data.name,
-        geneSymbol: data.geneSymbol || data.gene,
-      })
+      setResolved(await resolveVariantByCaid(caidInput))
       setStatus("success")
     } catch (err: unknown) {
       setStatus("error")

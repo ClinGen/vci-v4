@@ -3,11 +3,12 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
-from app.api import variants
+from app.api import external, variants
 from app.db.session import engine
 
 app = FastAPI(title="VCI v4 API")
 app.include_router(variants.router)
+app.include_router(external.router)
 
 LINKS = [
     ("/docs", "Interactive API docs (try every endpoint)"),

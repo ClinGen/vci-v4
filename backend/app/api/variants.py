@@ -1,17 +1,12 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
 
 from app.db.models import Variant
-from app.db.session import get_session
+from app.db.session import SessionDep
 from app.schemas.variant import VariantCreate, VariantRead
 
 router = APIRouter(prefix="/api/variants", tags=["variants"])
-
-SessionDep = Annotated[Session, Depends(get_session)]
 
 
 @router.post("", response_model=VariantRead, status_code=status.HTTP_201_CREATED)
