@@ -26,11 +26,14 @@ export interface ClnAffData {
 export interface ClnDnvData {
   deNovoStatus?: string;
   parentalConfirmation?: string;
+  region?: string;
+  deNovoRate?: string;
 }
 
 export interface ClnUafData {
   phenotypicPenetrance?: string;
   secondVariantCategory?: string;
+  withinPenetranceAgeRange?: string;
 }
 
 export interface ClnAltData {
@@ -67,6 +70,8 @@ export interface Proband {
   locPhe?: LocPheData;
   locSeg?: LocSegData;
   clnTableAtSave?: string;
+  multipleProbandsEnabled?: boolean;
+  numberOfProbands?: string | number;
 }
 
 export interface NonsenseDraft {
@@ -105,14 +110,16 @@ export interface InformativeVariantEntry {
 export interface MissenseDualPathwayData {
   misAaPredictor?: string;
   misAaScore?: string;
-  misAaExonRelevance?: string;
+  // The record-level exon-presence answer (EXON_PRESENCE_OPTIONS), overlaid
+  // onto the draft by the caller; replaces misAaExonRelevance and
+  // misSplExonRelevance.
+  exonPresence?: string;
   fxnAaStatus?: string;
   fxnSplStatus?: string;
   functionalEvidence?: FunctionalEvidenceEntry[];
   informativeVariants?: InformativeVariantEntry[];
   misSplImpact?: string;
   misSplSubpath?: string;
-  misSplExonRelevance?: string;
   misSplLofMechanism?: string;
   misSplAssay?: string;
   misSplSpaAssessment?: string;
@@ -312,6 +319,180 @@ export function popFrqBinLabel(ratio: number): string {
   return ">15× DAFT";
 }
 
+// What POP_FRQ scores when there is no filtering allele frequency at all:
+// the variant is absent from the population database, or its allele count
+// is too low for a 95% CI. Supplement 3, p.1: "All variants are assessable
+// for this criterion, even if they are absent in all population
+// databases." An absent or unmeasurably rare variant is below 1.5× any
+// DAFT, so this is the 0.0 bin. (gnomAD withholds the FAF at AC 1-3 in
+// practice, so gnomadClient keys on the null FAF, not on a count.) The
+// spec's real exceptions -- complex SVs, indels near the 50bp CNV
+// boundary, SNVs in low-coverage regions -- are ND, not this case.
+export const POP_FRQ_NO_FAF_VALUE = 0.0;
+
+/* ============================================================
+   Allele number sanity check (Supplement 3, pp.1 and 3).
+
+   "When the allele number is low, the allele frequency may be
+   inaccurate." The spec's example is MSH2 c.942+3A>T (ClinVar 36580),
+   flagged lcr, AN 7,040 against "an average of 1,180,000 for gnomADv4";
+   its FAF would earn POP_FRQ -6.0 on a variant ClinVar calls Pathogenic.
+
+   The typical AN is the spec's; the 10% cutoff is NOT (the spec gives a
+   principle and an example, not a cutoff). An order of magnitude down is
+   where coverage problems live, and it fires on the spec's own example
+   (0.6% of typical). It's a prompt to look, not a rule.
+   ============================================================ */
+export const GNOMAD_V4_TYPICAL_AN = 1180000;
+const LOW_AN_FRACTION = 0.1;
+
+export function isLowAlleleNumber(an: number): boolean {
+  if (!Number.isFinite(an) || an <= 0) return false;
+  return an < GNOMAD_V4_TYPICAL_AN * LOW_AN_FRACTION;
+}
+
+// Share of the typical gnomAD v4 allele number, shown beside the warning.
+export function alleleNumberShareOfTypical(an: number): number | null {
+  if (!Number.isFinite(an) || an <= 0) return null;
+  return an / GNOMAD_V4_TYPICAL_AN;
+}
+
+/* ============================================================
+   CLN applicability by POP_FRQ bin (Supplement 3, Figure 1 and p.4).
+
+   Figure 1's footnotes mark the 0.0 and -1.0 bins "CLN_ criteria for
+   monoallelic and biallelic affected and de novo observations are
+   applicable"; the text says at >=5x DAFT "the CLN_AFF criteria [...] are
+   generally not applicable", and at >=15x that the CLN_AFF criteria "and
+   the CLN_DNV_ de novo evidence types are generally not applicable".
+
+   Here that is CLN_AFF (both affected tables, see clnTableFor) and
+   CLN_DNV, withdrawn at -3.0 and -6.0. CLN_UAF and CLN_ALT keep scoring
+   (they "can be used to bolster and document additional benign
+   evidence"), and so does CLN_CCS, which the text says to use instead.
+
+   KNOWN OPEN QUESTION, deliberately not implemented: Figure 1's other
+   footnote (on -3.0 and the >=15x "Fully classify" branch) says "CLN_
+   criteria for case-control studies and de novo observations (parentage
+   confirmed) may be applied with caution". The body text contradicts
+   that at -6.0 and is silent at -3.0, so CLN_DNV stays withdrawn at both
+   until the supplement authors clarify.
+
+   A derived consequence of the frequency data, not a curator decision:
+   applied on top of, and not undone by, a hand-set ND/NA. "Generally" is
+   deliberately not read as license for a per-record override.
+   ============================================================ */
+export const POP_FRQ_SUPPRESSED_CLN_CODES: string[] = ["CLN_AFF", "CLN_DNV"];
+const POP_FRQ_SUPPRESSION_THRESHOLD = -3.0;
+
+export function popFrqSuppressesCaseEvidence(popFrqValue: number | null | undefined): boolean {
+  return popFrqValue !== null && popFrqValue !== undefined && popFrqValue <= POP_FRQ_SUPPRESSION_THRESHOLD;
+}
+
+/* ============================================================
+   The >=15x DAFT decision (Supplement 3, Figure 1 and p.4).
+
+   At POP_FRQ -6.0 the figure asks "Determine if VBC has been classified
+   as P/LP by another source" (the text adds "or a risk allele (e.g.
+   hypomorphic variant explaining the high frequency)"):
+     - No:  "POP_FRQ -6.0, all other criteria NA" (frequency alone).
+     - Yes: "Fully classify variant", with the CLN rules above.
+
+   Keyed on the effective POP_FRQ value, automatic or manual, like the
+   CLN withdrawal. The answer is the curator's: which sources are reliable,
+   and spotting a risk-allele call, aren't things to automate.
+   ============================================================ */
+export const POP_FRQ_AUTO_BENIGN_VALUE = -6.0;
+
+export interface PopFrqOtherSourceOption {
+  key: "no" | "yes";
+  label: string;
+  outcome: string;
+}
+
+export const POP_FRQ_OTHER_SOURCE_PLP_OPTIONS: PopFrqOtherSourceOption[] = [
+  { key: "no", label: "No — not classified P/LP or as a risk allele elsewhere", outcome: "POP_FRQ −6.0; all other criteria NA" },
+  { key: "yes", label: "Yes — classified P/LP or as a risk allele by another source", outcome: "Fully classify the variant" },
+];
+
+export function popFrqNeedsOtherSourceCheck(popFrqValue: number | null | undefined): boolean {
+  return popFrqValue === POP_FRQ_AUTO_BENIGN_VALUE;
+}
+
+// True only once the curator has answered "No". Unanswered is not No:
+// nothing is forced until someone has actually checked.
+export function popFrqClassifiesAlone(popFrqValue: number | null | undefined, otherSourcePlp: string | null | undefined): boolean {
+  return popFrqNeedsOtherSourceCheck(popFrqValue) && otherSourcePlp === "no";
+}
+
+/* The DAFT methods Supplement 3 describes, in its order: curated
+   VCEP/community thresholds ("If available [...] should be used"), the
+   calculator ("the preferred method" of the three), binning, then
+   pathogenic variants ("generally the third choice"). The app records
+   which was used; it doesn't choose one or compute a DAFT. */
+export interface DaftMethod {
+  key: string;
+  label: string;
+  link?: string;
+}
+
+export const DAFT_METHODS: DaftMethod[] = [
+  { key: "vcep", label: "VCEP / community consensus threshold" },
+  { key: "calculator", label: "Calculator method", link: "https://cardiodb.org/allelefrequencyapp/" },
+  { key: "binning", label: "Binning approach" },
+  { key: "pathogenic_variants", label: "Pathogenic variants approach" },
+  { key: "other", label: "Other" },
+];
+
+export function daftMethod(key: string | null | undefined): DaftMethod | null {
+  return DAFT_METHODS.find((m) => m.key === key) || null;
+}
+
+export interface PopScoringMode {
+  key: string;
+  label: string;
+  hint: string;
+}
+
+// How POP_FRQ arrives at its value: one selector, because these are
+// mutually exclusive answers to one question (two checkboxes let "no FAF"
+// and "manual" both be ticked). Which QC flags apply is a separate record
+// that doesn't by itself change the mode.
+export const POP_FRQ_SCORING_MODES: PopScoringMode[] = [
+  { key: "auto", label: "Automatic", hint: "FAF ÷ DAFT" },
+  { key: "manual", label: "Manual", hint: "set score directly" },
+  { key: "no_faf", label: "No FAF available", hint: `scores ${POP_FRQ_NO_FAF_VALUE.toFixed(1)}` },
+  { key: "nd", label: "No Data (ND)", hint: "not assessable" },
+  { key: "na", label: "Not Applicable (NA)", hint: "doesn't apply here" },
+];
+
+// POP_HMZ's equivalent. No "no data" mode (zero homozygotes is a real
+// count) and no "adjusted count" mode: a count believed to be a segdup
+// artefact is corrected in place, keeping the formula intact.
+export const POP_HMZ_SCORING_MODES: PopScoringMode[] = [
+  { key: "auto", label: "Automatic", hint: "from occurrence count" },
+  { key: "manual", label: "Manual", hint: "set score directly" },
+  { key: "nd", label: "No Data (ND)", hint: "not assessable" },
+  { key: "na", label: "Not Applicable (NA)", hint: "doesn't apply here" },
+];
+
+// Maps a scoring mode onto the app-wide ND/NA/score status, so the
+// override lives in one piece of state.
+export function popStatusForMode(mode: string): string {
+  return mode === "nd" || mode === "na" ? mode : "score";
+}
+
+// Only Automatic computes anything; the inputs are never cleared, so
+// switching back recomputes.
+export function popModeIsAutomatic(mode: string): boolean {
+  return mode === "auto";
+}
+
+// Any departure from automatic scoring, ND and NA included, needs a reason.
+export function popModeNeedsRationale(mode: string): boolean {
+  return mode !== "auto";
+}
+
 // ---------------------------------------------------------------------------
 // POP_HMZ — Homozygote/hemizygote scoring
 // ---------------------------------------------------------------------------
@@ -339,14 +520,44 @@ export function popHmzGuidanceIndex(moi: string): number {
   return POP_HMZ_INHERITANCE_GUIDANCE.findIndex((g) => g.matches(moi));
 }
 
-export function popHmzPerOccurrencePoints(moi: string): number {
-  const i = popHmzGuidanceIndex(moi);
-  return i === -1 ? -0.5 : POP_HMZ_INHERITANCE_GUIDANCE[i].points;
+// Whether Table 7 has a row for this Mode of Inheritance. Mitochondrial,
+// Other and Undetermined don't.
+export function popHmzHasTable7Row(moi: string): boolean {
+  return popHmzGuidanceIndex(moi) !== -1;
 }
 
-export function popHmzScoreFromCount(count: number | null | undefined, moi: string): number {
+// null when Table 7 has no row for this Mode of Inheritance. (It used to
+// fall back to -0.5, which no source supports.) POP_HMZ then reads Not
+// Evaluated and the curator uses Manual, with a rationale, or ND/NA.
+export function popHmzPerOccurrencePoints(moi: string): number | null {
+  const i = popHmzGuidanceIndex(moi);
+  return i === -1 ? null : POP_HMZ_INHERITANCE_GUIDANCE[i].points;
+}
+
+export function popHmzScoreFromCount(count: number | null | undefined, moi: string): number | null {
+  const perOccurrence = popHmzPerOccurrencePoints(moi);
+  if (perOccurrence === null) return null;
   if (!count || count <= 0) return 0;
-  return Math.max(-4, popHmzPerOccurrencePoints(moi) * (count - 1));
+  return Math.max(-4, perOccurrence * (count - 1));
+}
+
+// Whether hemizygotes count toward POP_HMZ: only X-linked, the one Table 7
+// row whose genotype reads "Homozygous or Hemizygous". On chrX non-PAR
+// most observations are hemizygotes, so leaving them out under-counts
+// exactly where it matters.
+export function popHmzIncludesHemizygotes(modeOfInheritance: string): boolean {
+  return (modeOfInheritance || "").startsWith("X-linked");
+}
+
+// The count POP_HMZ is scored from: homozygotes, plus hemizygotes for
+// X-linked. null when neither is entered (Not Evaluated, not 0).
+export function popHmzTotalOccurrences(homCount: string | number | null | undefined, hemiCount: string | number | null | undefined, modeOfInheritance: string): number | null {
+  const hom = parseFloat(homCount as string);
+  const hemi = parseFloat(hemiCount as string);
+  const homKnown = !isNaN(hom);
+  const hemiCounts = popHmzIncludesHemizygotes(modeOfInheritance) && !isNaN(hemi);
+  if (!homKnown && !hemiCounts) return null;
+  return (homKnown ? hom : 0) + (hemiCounts ? hemi : 0);
 }
 
 /* ============================================================
@@ -405,22 +616,119 @@ export function clnCcsEligible(caseCount: number | string, cohortSize: number | 
   return !isNaN(cases) && cases >= 5 && !isNaN(cohort) && cohort >= 100;
 }
 
-// Binary per Supplement 4: OR > 5.0 AND the 95% CI excludes 1.0 -> +4.0.
-// Otherwise, a case-control analysis that was actually performed but
-// didn't meet that bar scores 0.0 (not ND -- ND is reserved for "not
-// attempted at all").
-export function clnCcsScore(oddsRatio: string | number | undefined, ciExcludes1: string | undefined): number | null {
-  if (oddsRatio === "" || oddsRatio === undefined || !ciExcludes1) return null;
+/* ============================================================
+   CLN_CCS (Supplement 4, Figure 1 and "Case-Control Studies").
+
+   Three outcomes, only two with a number in the spec:
+     - OR > 5.0 and the 95% CI excludes 1.0 -> +4.0
+     - OR > 5.0 but the CI includes 1.0     -> 0.0 ("points should not
+       be assigned")
+     - OR <= 5.0 -> Figure 1: "Consult with Statistician for Lesser Point
+       Assignment"; footnote: "OR near to, or less than 1.0 should be
+       evidence of benignity". No values given, so null (Not Evaluated);
+       the curator can score it through Manual, with a rationale.
+
+   This used to score every OR <= 5.0 as 0.0, an invented value that was
+   also enough to switch on case-control mode and NA every other CLN code
+   (see clnCcsIsPositive).
+   ============================================================ */
+export function clnCcsAutoScore(oddsRatio: string | number | null | undefined, ciExcludes1: string | null | undefined): number | null {
+  if (oddsRatio === "" || oddsRatio === undefined || oddsRatio === null) return null;
   const or = Number(oddsRatio);
   if (isNaN(or)) return null;
-  return or > 5.0 && ciExcludes1 === "yes" ? 4.0 : 0.0;
+  if (or <= 5.0) return null; // statistician's call -- see above
+  if (!ciExcludes1) return null;
+  return ciExcludes1 === "yes" ? 4.0 : 0.0;
 }
 
-export function caseScoreFor(code: string, proband: Proband, modeOfInheritance: string): number | null {
+// True when the auto rule has nothing to say because the OR is <= 5.0;
+// drives the "consult a statistician" note.
+export function clnCcsNeedsStatistician(oddsRatio: string | number | null | undefined): boolean {
+  if (oddsRatio === "" || oddsRatio === undefined || oddsRatio === null) return false;
+  const or = Number(oddsRatio);
+  return !isNaN(or) && or <= 5.0;
+}
+
+export interface ClnCcsScoringModeOption {
+  key: "auto" | "manual";
+  label: string;
+  hint: string;
+}
+
+export const CLN_CCS_SCORING_MODES: ClnCcsScoringModeOption[] = [
+  { key: "auto", label: "Automatic", hint: "OR and 95% CI" },
+  { key: "manual", label: "Manual", hint: "set score directly, with a rationale" },
+];
+
+// The case-control form's scoring-mode bundle.
+export interface ClnCcsExtra {
+  scoringMode?: string;
+  manualValue?: string | number;
+  manualRationale?: string;
+}
+
+// A manual value without a rationale doesn't resolve (same rule as
+// Population's overrides).
+export function clnCcsScore(oddsRatio: string | number | null | undefined, ciExcludes1: string | null | undefined, extra: ClnCcsExtra = {}): number | null {
+  if (extra.scoringMode === "manual") {
+    if (!String(extra.manualRationale || "").trim()) return null;
+    if (extra.manualValue === "" || extra.manualValue === undefined) return null;
+    const v = Number(extra.manualValue);
+    return isNaN(v) ? null : v;
+  }
+  return clnCcsAutoScore(oddsRatio, ciExcludes1);
+}
+
+// "When the CLN_CCS_ evidence code is assigned positive points, regardless
+// of the point value, all other Clinical Observation (CLN) codes should be
+// marked as NA" -- positive only. A study scored 0.0 or below (benign
+// evidence) leaves individual proband counting in place.
+export function clnCcsIsPositive(ccsValue: number | null | undefined): boolean {
+  return ccsValue !== null && ccsValue !== undefined && ccsValue > 0;
+}
+
+/* ============================================================
+   Exon presence in clinically-relevant transcripts: ONE record-level
+   answer shared by the Clinical and Predicted Effect tabs. It's a fact
+   about where the variant sits, so it's asked once. Each consumer maps
+   All / Most / Few onto its own source:
+
+   - Clinical (Supplement 4, Tables 1-3 headers): "Points should generally
+     only be assigned if [...] exon(s) containing VBC are present in All
+     clinically-relevant transcripts. Decrease points by 50% if present in
+     Most". CLN_AFF and CLN_DNV only. "Few" is the tables' unaddressed
+     case and scores Not Evaluated rather than an invented reduction, as
+     does no answer.
+   - Predicted Effect's Molecular Mechanism matrix already uses All/Most/Few.
+   - Missense amino-acid pathway (modifiedScore): "few" takes the old
+     "Residue not expressed in clinically relevant transcripts" row's 0%
+     (residue-level wording folded into the exon-level question; decided
+     in review, Dec 2026, to keep one question rather than two).
+   ============================================================ */
+export const EXON_PRESENCE_OPTIONS: SelectOption[] = [
+  { value: "all", label: "All clinically-relevant transcripts" },
+  { value: "most", label: "Most clinically-relevant transcripts" },
+  { value: "few", label: "Few clinically-relevant transcripts" },
+];
+export const EXON_PRESENCE_LABEL: Record<string, string> = Object.fromEntries(EXON_PRESENCE_OPTIONS.map((o) => [o.value, o.label]));
+
+// Record-level context the per-proband Clinical scores need.
+export interface CaseContext {
+  exonPresence?: string | null;
+}
+
+// Clinical's multiplier per answer; null = Not Evaluated.
+const CLN_EXON_PRESENCE_FACTOR: Record<string, number | null> = { all: 1, most: 0.5, few: null };
+
+export function clnTranscriptFactor(exonPresence: string | null | undefined): number | null {
+  return CLN_EXON_PRESENCE_FACTOR[exonPresence as string] ?? null;
+}
+
+export function caseScoreFor(code: string, proband: Proband, modeOfInheritance: string, ctx: CaseContext = {}): number | null {
   if (code === "CLN_UAF") return clnUafScore(modeOfInheritance, proband);
   if (code === "CLN_ALT") return clnAltScore(proband);
-  if (code === "CLN_AFF") return clnAffScore(modeOfInheritance, proband);
-  if (code === "CLN_DNV") return clnDnvScore(modeOfInheritance, proband);
+  if (code === "CLN_AFF") return clnAffTotalForProband(modeOfInheritance, proband, ctx);
+  if (code === "CLN_DNV") return clnDnvScore(modeOfInheritance, proband, ctx);
   if (code === "LOC_PHE") return locPheScore(proband);
   if (code === "LOC_SEG") return locSegScore(modeOfInheritance, proband.locSeg);
   return null;
@@ -430,16 +738,25 @@ export function caseScoreFor(code: string, proband: Proband, modeOfInheritance: 
    CLN_UAF (Supplement 4, Table 5) -- Unaffected Observations.
 
    Points depend on (1) age-matched penetrance of the MDE and (2), for
-   autosomal recessive/X-linked disorders only, the proband's own
-   zygosity or second-variant trans classification. Table 5 groups
-   Autosomal Dominant with Semidominant as a single "no second-variant
-   question needed" column; Autosomal Recessive and X-linked (either
-   dominant or recessive pattern) share the other three columns
+   recessive/X-linked disorders only, the proband's own zygosity or
+   second-variant trans classification. Table 5 groups Autosomal
+   Dominant with Semidominant as a single "no second-variant question
+   needed" column; Autosomal Recessive and X-linked (either dominant or
+   recessive pattern) share the other three columns
    (homozygous/hemizygous, confirmed trans-with-P, confirmed
-   trans-with-LP). Mitochondrial/Other/Undetermined aren't addressed by
-   Supplement 4; treated like the dominant/semidominant column as the
-   least assumption-laden fallback (matching clnAffScore's equivalent
-   fallback for Table 1).
+   trans-with-LP).
+
+   Other and Undetermined inheritance aren't covered by Table 5, so they
+   read Not Evaluated (they used to fall back to the dominant column,
+   which no source supports). Mitochondrial isn't covered either and
+   still uses the dominant column: an unsourced fallback, not yet
+   reviewed.
+
+   The age check: "the unaffected individual needs to be in the age range
+   of the penetrance estimate to be considered [...] if a MDE has an
+   expected penetrance of 80% by the age of 50 years and the unaffected
+   individual is only 40 years old, then no points should be applied."
+   Asked only for the two penetrance rows that carry points.
    ============================================================ */
 const CLN_UAF_PENETRANCE_TABLE: Record<string, Record<string, number>> = {
   "Age-matched penetrance of MDE is near 100%": { dominant: -4.0, "homozygous-hemizygous": -4.0, "confirmed-trans-p": -4.0, "confirmed-trans-lp": -2.0 },
@@ -454,20 +771,33 @@ export const CLN_UAF_SECOND_VARIANT_OPTIONS: SelectOption[] = [
   { value: "no-second-variant", label: "No P/LP variant confirmed in trans, or phase unknown" },
 ];
 
-export function clnUafMoiBucket(modeOfInheritance: string): "recessive" | "dominant" {
+export function clnUafMoiBucket(modeOfInheritance: string): "recessive" | "dominant" | null {
   const moi = modeOfInheritance || "";
   if (moi.startsWith("Autosomal recessive") || moi.startsWith("X-linked")) return "recessive";
-  return "dominant"; // Autosomal dominant, Semidominant, and the MOIs Table 5 doesn't address
+  if (moi.startsWith("Autosomal dominant") || moi.startsWith("Semidominant")) return "dominant";
+  if (moi.startsWith("Mitochondrial")) return "dominant"; // unsourced fallback -- see above
+  return null; // Other / Undetermined -- not covered by Table 5
+}
+
+// Whether the age-range question applies for this penetrance answer.
+export function clnUafNeedsAgeCheck(phenotypicPenetrance: string | null | undefined): boolean {
+  const row = CLN_UAF_PENETRANCE_TABLE[phenotypicPenetrance as string];
+  return !!row && row.dominant !== 0;
 }
 
 export function clnUafScore(modeOfInheritance: string, proband: Proband): number | null {
   const d = proband.clnUaf;
+  const bucket = clnUafMoiBucket(modeOfInheritance);
+  if (!bucket) return null; // inheritance not covered by Table 5
   if (!d || !d.phenotypicPenetrance) return null; // not yet selected
   // "If the penetrance estimates are unknown for the MDE, then no points should be applied."
   if (d.phenotypicPenetrance === "Penetrance not established / unknown") return 0.0;
   const row = CLN_UAF_PENETRANCE_TABLE[d.phenotypicPenetrance];
   if (!row) return null;
-  const bucket = clnUafMoiBucket(modeOfInheritance);
+  if (clnUafNeedsAgeCheck(d.phenotypicPenetrance)) {
+    if (!d.withinPenetranceAgeRange) return null;
+    if (d.withinPenetranceAgeRange === "no") return 0.0;
+  }
   if (bucket === "dominant") return row.dominant;
   // Recessive/X-linked: needs the zygosity/second-variant category too.
   if (!d.secondVariantCategory) return null;
@@ -496,7 +826,16 @@ export function clnUafAggregate(probands: Proband[], modeOfInheritance: string):
    folding that restriction silently into the severity option itself,
    so the UI can show *why* that option isn't available rather than
    just omitting it.
+
+   Not applicable at all for autosomal recessive MDEs: "This evidence
+   concept should not be used for a MDE with an autosomal recessive
+   inheritance". A derived NA rule (clnAltApplicable), not a curator
+   choice.
    ============================================================ */
+export function clnAltApplicable(modeOfInheritance: string): boolean {
+  return !(modeOfInheritance || "").startsWith("Autosomal recessive");
+}
+
 export const CLN_ALT_GENE_RELATIONSHIP_OPTIONS: SelectOption[] = [
   { value: "same-gene", label: "Same gene as VBC" },
   { value: "different-gene", label: "Different gene associated with the phenotype" },
@@ -528,12 +867,18 @@ export function clnAltAggregate(probands: Proband[]): number | null {
   return values.length ? values.reduce((a, b) => a + b, 0) : null;
 }
 
-// Determines which CLN_AFF/CLN_UAF table applies to a given proband:
+// Determines which CLN_AFF table applies to a given proband:
 // "monoallelic" (Supplement 4 Table 1) or "biallelic" (Table 2). For
 // semidominant and X-linked recessive inheritance this also depends on
 // the individual proband's zygosity/sex, not just the MDE's mode of
 // inheritance -- both already collected as general proband fields, so
 // this is derived rather than asked as its own question.
+//
+// Mitochondrial is Table 1 per the revised supplement ("we recommendation
+// counting probands using the Monoallelic Disorder section"), with a
+// heteroplasmy caveat the form shows. Other and Undetermined have no
+// table, so CLN_AFF reads Not Evaluated for them (they used to fall back
+// to Table 1 silently).
 export function clnTableFor(modeOfInheritance: string, proband: Proband): "monoallelic" | "biallelic" | null {
   const moi = modeOfInheritance || "";
   if (moi.startsWith("Autosomal dominant")) return "monoallelic";
@@ -541,7 +886,8 @@ export function clnTableFor(modeOfInheritance: string, proband: Proband): "monoa
   if (moi.startsWith("Semidominant")) return proband.zygosity === "Heterozygous" ? "monoallelic" : "biallelic";
   if (moi.startsWith("X-linked dominant")) return "monoallelic";
   if (moi.startsWith("X-linked recessive")) return proband.sex === "Female" ? "biallelic" : "monoallelic";
-  return null; // Mitochondrial / Other / Undetermined -- not addressed by Supplement 4
+  if (moi.startsWith("Mitochondrial")) return "monoallelic";
+  return null; // Other / Undetermined -- no table in Supplement 4
 }
 
 // Supplement 4, Table 2 (Biallelic Disorders): points per second-variant
@@ -569,6 +915,23 @@ function clnAffClean(d: ClnAffData): boolean {
     && d.variantsOfInterest === "No additional variants of interest identified";
 }
 
+// The stored value for the 0-point "a P/LP variant accounts for it" row.
+// Kept as the original string so saved probands still match; only its
+// label changed (see clnAffPlpExplainsLabel).
+export const CLN_AFF_PLP_EXPLAINS_VALUE = "Additional P/LP variant identified that explains phenotype";
+
+// Table 1's 0-point row covers "LP/P variant in trans in same gene OR LP/P
+// variant in different gene that explains phenotype". Table 2's is the
+// different-gene case only: a P/LP variant in trans in the same gene is a
+// scoring column there ("Second variant (biallelic)").
+export function clnAffPlpExplainsLabel(table: string | null | undefined): string {
+  return table === "biallelic"
+    ? "Additional P/LP variant in a different gene that explains the phenotype"
+    : "Additional P/LP variant in trans in the same gene, or P/LP variant in a different gene that explains the phenotype";
+}
+
+// Per-individual Table 1/2 lookup, before the transcript reduction and the
+// multiple-individuals count; clnAffTotalForProband applies both.
 export function clnAffScore(modeOfInheritance: string, proband: Proband): number | null {
   const d = proband.clnAff;
   // Phenotype Consistency, Testing Relevance, and Variants of Interest all
@@ -576,10 +939,11 @@ export function clnAffScore(modeOfInheritance: string, proband: Proband): number
   // unanswered required field should read as "Not Evaluated", not silently
   // fall through to a scored default.
   if (!d.phenotypicSpecificity || !d.testingRelevance || !d.variantsOfInterest) return null;
-  if (d.phenotypicSpecificity === "Not consistent") return 0.0;
-  if (d.variantsOfInterest === "Additional P/LP variant identified that explains phenotype") return 0.0;
-
   const table = clnTableFor(modeOfInheritance, proband);
+  if (!table) return null; // inheritance with no Supplement 4 table
+  if (d.phenotypicSpecificity === "Not consistent") return 0.0;
+  if (d.variantsOfInterest === CLN_AFF_PLP_EXPLAINS_VALUE) return 0.0;
+
   const clean = clnAffClean(d);
 
   if (table === "biallelic") {
@@ -592,28 +956,137 @@ export function clnAffScore(modeOfInheritance: string, proband: Proband): number
     return d.coOccurrenceLikelihood === "low" ? col.cleanLow : col.cleanHigh;
   }
 
-  // monoallelic (Table 1), and the fallback for MOIs Supplement 4 doesn't
-  // explicitly address (Mitochondrial / Other / Undetermined)
+  // monoallelic (Table 1)
   const specific = d.phenotypicSpecificity === "Specific for MDE";
   if (clean) return specific ? 1.0 : 0.5;
   return specific ? 0.5 : 0.25;
 }
 
-// Supplement 4, Table 3: reuses the phenotype-consistency category already
-// selected for this proband's CLN_AFF, rather than asking again. The
-// "Specific" tier only exists for monoallelic disorders -- for biallelic
-// disorders, Table 2 has no Specific/Consistent distinction, so a de novo
-// biallelic proband always uses the Consistent-tier points here too.
-export function clnDnvScore(modeOfInheritance: string, proband: Proband): number | null {
-  if (!proband.clnAff.phenotypicSpecificity) return null; // borrowed field not yet selected
-  if (proband.clnAff.phenotypicSpecificity === "Not consistent") return 0.0;
+/* ============================================================
+   CLN_DNV (Supplement 4, Table 3) -- de novo occurrences.
+
+   Points by phenotype category (reused from this proband's CLN_AFF),
+   parental relationship, where the variant sits, and -- new in the
+   revised supplement -- the MDE's overall rate of de novo occurrence,
+   which only matters when parentage is unconfirmed:
+
+                          confirmed   unconfirmed, by de novo rate
+                                      >=50%  10-49%  5-9%  <5%/unknown
+     Specific               +7.0      +6.0   +4.0    +3.0   0
+     Consistent             +4.0      +3.0   +2.0    0      0
+     Non-coding (either)    +1.0      0 at every rate
+
+   "Specific" only exists for monoallelic disorders; biallelic probands
+   use the Consistent row.
+
+   Where the supplement withholds de novo evidence entirely:
+     - recessive inheritance with parentage not confirmed -> 0 ("no
+       evidence be awarded for de novo occurrences [...] in the context
+       of recessive inheritance with parentage not confirmed"), read as
+       autosomal recessive, the inheritance the text names.
+     - X-linked recessive with parentage not confirmed applies "for males
+       only" -> 0 for anyone else.
+     - mitochondrial inheritance -> not used at all. Forced NA at the code
+       level by the caller; scored 0 here so a per-proband cell never
+       shows points.
+     - a proband with no positive CLN_AFF score -> 0. "If the VBC occurred
+       de novo in any probands with positive scoring based on the tables
+       above, additional weight can be added to those probands."
+   ============================================================ */
+export const CLN_DNV_REGION_OPTIONS: SelectOption[] = [
+  { value: "coding", label: "Coding or adjacent intronic region" },
+  { value: "non-coding", label: "Non-coding region (outside coding or adjacent intronic regions)" },
+];
+
+export const CLN_DNV_RATE_OPTIONS: SelectOption[] = [
+  { value: "50+", label: "≥50%" },
+  { value: "10-49", label: "10% to 49%" },
+  { value: "5-9", label: "≥5% to 9%" },
+  { value: "<5", label: "Less than 5%, or unknown" },
+];
+
+const CLN_DNV_UNCONFIRMED_POINTS: Record<"specific" | "consistent", Record<string, number>> = {
+  specific: { "50+": 6.0, "10-49": 4.0, "5-9": 3.0, "<5": 0.0 },
+  consistent: { "50+": 3.0, "10-49": 2.0, "5-9": 0.0, "<5": 0.0 },
+};
+
+export interface ClnDnvRateQuestion {
+  modeOfInheritance: string;
+  sex?: string | null;
+  parentalConfirmation?: string | null;
+  region?: string | null;
+}
+
+// Whether the de novo-rate question can change the score for this
+// combination; it's only asked where it does.
+export function clnDnvNeedsRate({ modeOfInheritance, sex, parentalConfirmation, region }: ClnDnvRateQuestion): boolean {
+  if (!clnDnvApplicable(modeOfInheritance)) return false;
+  if (parentalConfirmation !== "Not confirmed" || region !== "coding") return false;
+  return clnDnvUnconfirmedAllowed(modeOfInheritance, sex);
+}
+
+function clnDnvUnconfirmedAllowed(modeOfInheritance: string, sex: string | null | undefined): boolean {
+  const moi = modeOfInheritance || "";
+  if (moi.startsWith("Autosomal recessive")) return false;
+  if (moi.startsWith("X-linked recessive")) return sex === "Male";
+  return true;
+}
+
+export function clnDnvApplicable(modeOfInheritance: string): boolean {
+  return !(modeOfInheritance || "").startsWith("Mitochondrial");
+}
+
+interface ClnDnvTable3Input extends ClnDnvRateQuestion {
+  specific: boolean;
+  rate?: string | null;
+}
+
+// Table 3 lookup shared by the proband form and the case-control form.
+// `specific` is already resolved against the monoallelic/biallelic rule.
+function clnDnvTable3Points({ modeOfInheritance, sex, specific, parentalConfirmation, region, rate }: ClnDnvTable3Input): number | null {
+  if (!clnDnvApplicable(modeOfInheritance)) return 0.0;
+  if (!parentalConfirmation || !region) return null;
+  const confirmed = parentalConfirmation === "Confirmed";
+  if (region === "non-coding") return confirmed ? 1.0 : 0.0;
+  if (confirmed) return specific ? 7.0 : 4.0;
+  if (!clnDnvUnconfirmedAllowed(modeOfInheritance, sex)) return 0.0;
+  if (!rate) return null;
+  return CLN_DNV_UNCONFIRMED_POINTS[specific ? "specific" : "consistent"][rate] ?? null;
+}
+
+export function clnDnvScore(modeOfInheritance: string, proband: Proband, ctx: CaseContext = {}): number | null {
+  const spec = proband.clnAff.phenotypicSpecificity;
+  if (!spec) return null; // borrowed field not yet selected
+  if (spec === "Not consistent") return 0.0;
   if (!proband.clnDnv.deNovoStatus) return null; // not yet selected
   if (proband.clnDnv.deNovoStatus !== "Is de novo") return 0.0;
+  // Only probands with a positive CLN_AFF score qualify. Per-individual
+  // score, before the transcript reduction (halving can't turn a positive
+  // score non-positive).
+  const aff = clnAffScore(modeOfInheritance, proband);
+  if (aff === null) return null;
+  if (aff <= 0) return 0.0;
   const table = clnTableFor(modeOfInheritance, proband);
-  const specific = table === "monoallelic" && proband.clnAff.phenotypicSpecificity === "Specific for MDE";
-  const confirmed = proband.clnDnv.parentalConfirmation === "Confirmed";
-  if (specific) return confirmed ? 7.0 : 2.0;
-  return confirmed ? 4.0 : 1.0;
+  const points = clnDnvTable3Points({
+    modeOfInheritance,
+    sex: proband.sex,
+    specific: table === "monoallelic" && spec === "Specific for MDE",
+    parentalConfirmation: proband.clnDnv.parentalConfirmation,
+    region: proband.clnDnv.region,
+    rate: proband.clnDnv.deNovoRate,
+  });
+  if (points === null) return null;
+  const factor = clnTranscriptFactor(ctx.exonPresence);
+  return factor === null ? null : points * factor;
+}
+
+// The case-control form's cohort-level de novo answers.
+export interface ClnCcsDnvInput {
+  phenotypicSpecificity?: string;
+  deNovoStatus?: string;
+  parentalConfirmation?: string;
+  region?: string;
+  rate?: string;
 }
 
 // Same Table 3 formula as clnDnvScore, but for the Case-Control Study
@@ -622,34 +1095,46 @@ export function clnDnvScore(modeOfInheritance: string, proband: Proband): number
 // to know whether Table 1 (monoallelic) or Table 2 (biallelic) applies
 // (see clnTableFor), so those two MOIs can't be resolved at the
 // cohort level -- return null and let the UI prompt for an individual
-// proband entry instead.
-export function clnCcsDnvScore(modeOfInheritance: string, phenotypicSpecificity: string | undefined, deNovoStatus: string | undefined, parentalConfirmation: string | undefined): number | null {
+// proband entry instead. No CLN_AFF to check either, so the
+// positive-scoring rule doesn't apply here.
+export function clnCcsDnvScore(modeOfInheritance: string, { phenotypicSpecificity, deNovoStatus, parentalConfirmation, region, rate }: ClnCcsDnvInput, ctx: CaseContext = {}): number | null {
   if (!phenotypicSpecificity || !deNovoStatus) return null;
   if (phenotypicSpecificity === "Not consistent") return 0.0;
   if (deNovoStatus !== "Is de novo") return 0.0;
 
   const moi = modeOfInheritance || "";
   if (moi.startsWith("Semidominant") || moi.startsWith("X-linked recessive")) return null;
+  const table = moi.startsWith("Autosomal dominant") || moi.startsWith("X-linked dominant") || moi.startsWith("Mitochondrial") ? "monoallelic" : moi.startsWith("Autosomal recessive") ? "biallelic" : null;
+  if (!table) return null; // Other / Undetermined
 
-  const table = moi.startsWith("Autosomal dominant") || moi.startsWith("X-linked dominant") ? "monoallelic" : moi.startsWith("Autosomal recessive") ? "biallelic" : null;
-  const specific = table === "monoallelic" && phenotypicSpecificity === "Specific for MDE";
-  const confirmed = parentalConfirmation === "Confirmed";
-  if (specific) return confirmed ? 7.0 : 2.0;
-  return confirmed ? 4.0 : 1.0;
+  const points = clnDnvTable3Points({
+    modeOfInheritance,
+    sex: null,
+    specific: table === "monoallelic" && phenotypicSpecificity === "Specific for MDE",
+    parentalConfirmation, region, rate,
+  });
+  if (points === null) return null;
+  const factor = clnTranscriptFactor(ctx.exonPresence);
+  return factor === null ? null : points * factor;
 }
 
 // Reasoning bullets for the Case-Control Study's own CLN_CCS cell, in the
 // same style as caseReasoningFor's per-proband bullets.
-export function clnCcsReasoning({ oddsRatio, ciExcludes1, isEligible }: { oddsRatio?: string; ciExcludes1?: string; isEligible?: boolean }): string[] {
+export function clnCcsReasoning({ oddsRatio, ciExcludes1, isEligible, extra = {} }: { oddsRatio?: string; ciExcludes1?: string; isEligible?: boolean; extra?: ClnCcsExtra }): string[] {
   const b: string[] = [];
   if (!isEligible) b.push("Case-control eligibility criteria not met (Supplement 4 recommends ≥ 5 cases in a cohort of ≥ 100).");
   if (oddsRatio) b.push(`Odds ratio ${oddsRatio}, 95% CI ${ciExcludes1 === "yes" ? "excludes" : ciExcludes1 === "no" ? "does not exclude" : "not assessed against"} 1.0.`);
+  if (extra.scoringMode === "manual") {
+    b.push(`Scored manually: ${String(extra.manualRationale || "").trim() || "rationale not yet given"}.`);
+  } else if (clnCcsNeedsStatistician(oddsRatio)) {
+    b.push("OR ≤ 5.0 — Supplement 4 says to consult a statistician for a lesser point assignment; no automatic value.");
+  }
   if (!b.length) b.push("No case-control data entered yet.");
   return b;
 }
 
 // Reasoning bullets for the Case-Control Study's cohort-level CLN_DNV cell.
-export function clnCcsDnvReasoning({ phenotypicSpecificity, deNovoStatus, parentalConfirmation }: { phenotypicSpecificity?: string; deNovoStatus?: string; parentalConfirmation?: string }): string[] {
+export function clnCcsDnvReasoning({ phenotypicSpecificity, deNovoStatus, parentalConfirmation, region, rate }: ClnCcsDnvInput): string[] {
   const b: string[] = [];
   if (!phenotypicSpecificity || !deNovoStatus) {
     b.push("Phenotype Consistency and/or de novo status not yet selected.");
@@ -657,6 +1142,10 @@ export function clnCcsDnvReasoning({ phenotypicSpecificity, deNovoStatus, parent
     b.push(`de novo status: ${deNovoStatus}.`);
   } else {
     b.push(`Phenotype Consistency: ${phenotypicSpecificity}; de novo with ${(parentalConfirmation || "unspecified").toLowerCase()} parental relationships.`);
+    const regionOpt = CLN_DNV_REGION_OPTIONS.find((o) => o.value === region);
+    if (regionOpt) b.push(`${regionOpt.label}.`);
+    const rateOpt = CLN_DNV_RATE_OPTIONS.find((o) => o.value === rate);
+    if (rateOpt && parentalConfirmation === "Not confirmed") b.push(`Rate of de novo for this MDE: ${rateOpt.label}.`);
   }
   return b;
 }
@@ -666,19 +1155,15 @@ export function clnCcsDnvReasoning({ phenotypicSpecificity, deNovoStatus, parent
 // an individually-counted proband or from a de novo case identified within
 // a case-control cohort. Returns null only when there is nothing scored
 // yet from either source, so the Aggregate column can still show "—".
-export function clnDnvAggregate(probands: Proband[], modeOfInheritance: string, ccsDnvValue: number | null | undefined): number | null {
+export function clnDnvAggregate(probands: Proband[], modeOfInheritance: string, ccsDnvValue: number | null | undefined, ctx: CaseContext = {}): number | null {
   const values = probands
     .filter((p) => p.scoringMode === "affected")
-    .map((p) => clnDnvScore(modeOfInheritance, p))
+    .map((p) => clnDnvScore(modeOfInheritance, p, ctx))
     .filter((s): s is number => s !== null);
   if (ccsDnvValue !== null && ccsDnvValue !== undefined) values.push(ccsDnvValue);
   return values.length ? values.reduce((a, b) => a + b, 0) : null;
 }
 
-// Aggregate CLN_AFF the same way as CLN_DNV: sum every affected proband's
-// own scored value. (Previously this Aggregate cell always showed "Not
-// Evaluated" even when individual probands had real CLN_AFF scores --
-// this was a real inconsistency, not an intentional design choice.)
 // Whether a saved proband's CLN_AFF needs re-review because the Mode of
 // Inheritance changed since it was last saved, in a way that flips which
 // Supplement 4 table applies to this specific proband (monoallelic <->
@@ -694,12 +1179,57 @@ export function needsMoiReview(proband: Proband, modeOfInheritance: string): boo
   return clnTableFor(modeOfInheritance, proband) !== proband.clnTableAtSave;
 }
 
-export function clnAffAggregate(probands: Proband[], modeOfInheritance: string): number | null {
-  const values = probands
+// How many equivalent individuals one proband record stands for. A source
+// often reports several individuals whose evidence is identical for
+// scoring, so the curator records them once with a count. Defaults to 1
+// for anything unset, non-numeric or < 1, so a half-filled count never
+// zeroes out a real observation.
+export function probandCount(proband: Proband | null | undefined): number {
+  if (!proband || !proband.multipleProbandsEnabled) return 1;
+  const n = parseInt(proband.numberOfProbands as string, 10);
+  return Number.isFinite(n) && n > 0 ? n : 1;
+}
+
+// One proband record's full CLN_AFF contribution: the per-individual score
+// (clnAffScore) × the number of individuals it represents × the record's
+// exon-presence factor (clnTranscriptFactor). N equivalent individuals
+// contribute the same as N separate records.
+//
+// The count applies to CLN_AFF only. CLN_DNV is also summed, but a de novo
+// occurrence has to be confirmed per individual, so multiplying one
+// record's parental-confirmation answer would assert something the curator
+// hasn't stated (left pending a decision). CLN_UAF/CLN_ALT records don't
+// offer a count, and LOC_PHE takes a max, so a count wouldn't change it.
+export function clnAffTotalForProband(modeOfInheritance: string, proband: Proband, ctx: CaseContext = {}): number | null {
+  const perIndividual = clnAffScore(modeOfInheritance, proband);
+  if (perIndividual === null) return null;
+  const factor = clnTranscriptFactor(ctx.exonPresence);
+  return factor === null ? null : perIndividual * probandCount(proband) * factor;
+}
+
+// "If there are large numbers of cases, it makes little sense for the
+// analyst to accumulate large numbers of case points [...] we recommend a
+// practical cap of +10.0 points." The text frames it around affected cases
+// (its example is CFTR p.Phe508del homozygotes), so it caps CLN_AFF's
+// total only, not the combined CLN figure.
+export const CLN_AFF_PRACTICAL_CAP = 10.0;
+
+function clnAffTotals(probands: Proband[], modeOfInheritance: string, ctx: CaseContext): number[] {
+  return probands
     .filter((p) => p.scoringMode === "affected" && !needsMoiReview(p, modeOfInheritance))
-    .map((p) => clnAffScore(modeOfInheritance, p))
+    .map((p) => clnAffTotalForProband(modeOfInheritance, p, ctx))
     .filter((s): s is number => s !== null);
-  return values.length ? values.reduce((a, b) => a + b, 0) : null;
+}
+
+export function clnAffAggregate(probands: Proband[], modeOfInheritance: string, ctx: CaseContext = {}): number | null {
+  const values = clnAffTotals(probands, modeOfInheritance, ctx);
+  return values.length ? Math.min(CLN_AFF_PRACTICAL_CAP, values.reduce((a, b) => a + b, 0)) : null;
+}
+
+// Whether the cap is holding the total down, for the note beside the
+// aggregate.
+export function clnAffIsCapped(probands: Proband[], modeOfInheritance: string, ctx: CaseContext = {}): boolean {
+  return clnAffTotals(probands, modeOfInheritance, ctx).reduce((a, b) => a + b, 0) > CLN_AFF_PRACTICAL_CAP;
 }
 
 /* ============================================================
@@ -1008,6 +1538,13 @@ export function locCombinedScore(locPheValue: number | null, locSegValue: number
   return Math.max(0, Math.min(4.0, sum));
 }
 
+// The exon-presence line shared by CLN_AFF and CLN_DNV reasoning.
+function clnTranscriptReasoning(ctx: CaseContext): string[] {
+  if (!((ctx.exonPresence as string) in CLN_EXON_PRESENCE_FACTOR)) return ["Exon presence in clinically-relevant transcripts not yet answered — Not Evaluated until it is."];
+  if (ctx.exonPresence === "few") return ["VBC's exon is in few clinically-relevant transcripts — Supplement 4 gives no points for this case."];
+  return ctx.exonPresence === "all" ? [] : ["VBC's exon is in most (not all) clinically-relevant transcripts — points reduced by 50%."];
+}
+
 const CLN_AFF_SECOND_VARIANT_LABELS: Record<string, string> = {
   "confirmed-trans-plp": "VBC confirmed in trans with a P/LP variant",
   "assumed-trans-plp": "VBC assumed in trans with a P/LP variant",
@@ -1016,22 +1553,34 @@ const CLN_AFF_SECOND_VARIANT_LABELS: Record<string, string> = {
   "no-second-variant": "No 2nd variant, or 2nd variant in cis, or unknown phase",
 };
 
-export function caseReasoningFor(code: string, p: Proband, modeOfInheritance: string): string[] {
+export function caseReasoningFor(code: string, p: Proband, modeOfInheritance: string, ctx: CaseContext = {}): string[] {
   const b = ((): string[] => {
     switch (code) {
       case "CLN_AFF": {
         if (!p.clnAff.phenotypicSpecificity || !p.clnAff.testingRelevance || !p.clnAff.variantsOfInterest) {
           return ["Phenotype Consistency, Testing Relevance, and Variants of Interest have not all been selected yet."];
         }
+        const table = clnTableFor(modeOfInheritance, p);
+        if (!table) return [`Supplement 4 has no CLN_AFF table for ${modeOfInheritance || "this Mode of Inheritance"} — Not Evaluated.`];
         const b: string[] = [];
         const spec = p.clnAff.phenotypicSpecificity === "Specific for MDE" ? "Phenotype specific for MDE" : p.clnAff.phenotypicSpecificity === "Consistent with MDE" ? "Phenotype consistent with MDE" : "Phenotype not consistent with MDE";
         const testing = p.clnAff.testingRelevance === "All relevant genes for MDE were tested" ? "all relevant genes for MDE tested" : "not all relevant genes tested / high number of unexplained cases";
         const variant =
           p.clnAff.variantsOfInterest === "No additional variants of interest identified" ? "no additional variant of interest"
           : p.clnAff.variantsOfInterest === "Additional plausible VUS identified" ? "an additional plausible VUS identified"
-          : "an additional P/LP variant identified that explains the phenotype";
+          : `an a${clnAffPlpExplainsLabel(table).slice(1)}`;
         b.push(`${spec} and ${testing}, with ${variant}.`);
-        if (p.clnAff.nonGeneticEtiology) b.push(`Non-Genetic Etiology Assessment: ${p.clnAff.nonGeneticEtiology}.`);
+        const count = probandCount(p);
+        if (count > 1) {
+          const per = clnAffScore(modeOfInheritance, p);
+          b.push(
+            per === null
+              ? `Represents ${count} equivalent individuals from this source.`
+              : `Represents ${count} equivalent individuals from this source: ${per >= 0 ? "+" : ""}${per.toFixed(2)} each × ${count} = ${per * count >= 0 ? "+" : ""}${(per * count).toFixed(2)}.`
+          );
+        }
+        if (p.clnAff.nonGeneticEtiology) b.push(`Non-genetic etiology ${p.clnAff.nonGeneticEtiology.toLowerCase()}.`);
+        b.push(...clnTranscriptReasoning(ctx));
         if (p.clnAff.secondVariantCategory) {
           const col = CLN_AFF_SECOND_VARIANT_LABELS[p.clnAff.secondVariantCategory] || p.clnAff.secondVariantCategory;
           b.push(`Biallelic table: ${col}${p.clnAff.coOccurrenceLikelihood ? `, co-occurrence likelihood ${p.clnAff.coOccurrenceLikelihood === "low" ? "< 0.0001" : "0.0001–0.01"}` : ""}.`);
@@ -1040,9 +1589,27 @@ export function caseReasoningFor(code: string, p: Proband, modeOfInheritance: st
       }
       case "CLN_DNV": {
         if (!p.clnAff.phenotypicSpecificity) return ["Phenotype Consistency has not been selected in CLN_AFF yet."];
-        if (p.clnDnv.deNovoStatus !== "Is de novo") return [`de novo status: ${p.clnDnv.deNovoStatus}.`];
-        const spec = p.clnAff.phenotypicSpecificity === "Specific for MDE" ? "specific" : "consistent";
-        return [`Using ${spec} phenotype category from CLN_AFF; de novo with ${(p.clnDnv.parentalConfirmation || "unspecified").toLowerCase()} parental relationships.`];
+        if (p.clnDnv.deNovoStatus !== "Is de novo") return [`de novo status: ${p.clnDnv.deNovoStatus || "not selected"}.`];
+        if (!clnDnvApplicable(modeOfInheritance)) return ["De novo evidence is not used for mitochondrial inheritance (Supplement 4)."];
+        const aff = clnAffScore(modeOfInheritance, p);
+        if (aff !== null && aff <= 0) return ["This proband's CLN_AFF score isn't positive — Supplement 4 only adds de novo weight to probands with positive scoring under Tables 1/2."];
+        const table = clnTableFor(modeOfInheritance, p);
+        const spec = table === "monoallelic" && p.clnAff.phenotypicSpecificity === "Specific for MDE" ? "specific" : "consistent";
+        const conf = p.clnDnv.parentalConfirmation;
+        const b: string[] = [`Using ${spec} phenotype category from CLN_AFF; de novo with ${(conf || "unspecified").toLowerCase()} parental relationships.`];
+        const regionOpt = CLN_DNV_REGION_OPTIONS.find((o) => o.value === p.clnDnv.region);
+        if (regionOpt) b.push(`${regionOpt.label}.`);
+        if (conf === "Not confirmed" && p.clnDnv.region === "coding") {
+          const moi = modeOfInheritance || "";
+          if (moi.startsWith("Autosomal recessive")) b.push("No points for unconfirmed parentage under recessive inheritance (Supplement 4).");
+          else if (moi.startsWith("X-linked recessive") && p.sex !== "Male") b.push("Unconfirmed parentage only scores for males under X-linked recessive inheritance (Supplement 4).");
+          else {
+            const rateOpt = CLN_DNV_RATE_OPTIONS.find((o) => o.value === p.clnDnv.deNovoRate);
+            b.push(rateOpt ? `Rate of de novo for this MDE: ${rateOpt.label}.` : "Rate of de novo for this MDE not yet selected.");
+          }
+        }
+        b.push(...clnTranscriptReasoning(ctx));
+        return b;
       }
       case "LOC_PHE": {
         if (p.locPhe!.vbcEligible === "no-data") return ["No robust diagnostic yield / phenotype specificity data available for this disorder (LOC_PHE_ND)."];
@@ -1056,8 +1623,14 @@ export function caseReasoningFor(code: string, p: Proband, modeOfInheritance: st
         return locSegReasoning(modeOfInheritance, p);
       case "CLN_UAF": {
         if (!p.clnUaf!.phenotypicPenetrance) return ["Phenotypic penetrance has not been selected yet."];
-        const b: string[] = [`Phenotypic penetrance: ${p.clnUaf!.phenotypicPenetrance}.`];
         const bucket = clnUafMoiBucket(modeOfInheritance);
+        if (!bucket) return [`Supplement 4 Table 5 has no column for ${modeOfInheritance || "this Mode of Inheritance"} — Not Evaluated.`];
+        const b: string[] = [`Phenotypic penetrance: ${p.clnUaf!.phenotypicPenetrance}.`];
+        if (clnUafNeedsAgeCheck(p.clnUaf!.phenotypicPenetrance)) {
+          b.push(p.clnUaf!.withinPenetranceAgeRange === "yes" ? "Individual is within the age range of the penetrance estimate."
+            : p.clnUaf!.withinPenetranceAgeRange === "no" ? "Individual is younger than the penetrance estimate's age range — no points (Supplement 4)."
+            : "Whether the individual is within the penetrance estimate's age range is not yet answered.");
+        }
         if (bucket === "recessive" && p.clnUaf!.phenotypicPenetrance !== "Penetrance not established / unknown") {
           const opt = CLN_UAF_SECOND_VARIANT_OPTIONS.find((o) => o.value === p.clnUaf!.secondVariantCategory);
           b.push(opt ? `Recessive/X-linked table: ${opt.label}.` : "Recessive or X-linked disorder — zygosity/second-variant status not yet selected.");
@@ -1143,12 +1716,10 @@ export function misPredictorScore(predictor: string, scoreStr: string): number |
   return null;
 }
 
-export const EXON_RELEVANCE_MULTIPLIER: Record<string, number> = { all: 1.0, most: 0.5, none: 0.0 };
-export const EXON_RELEVANCE_LABEL: Record<string, string> = {
-  all: "Residue present in all transcripts (100%)",
-  most: "Residue present in most disease-specific/highly expressed transcripts (50%)",
-  none: "Residue not expressed in clinically relevant transcripts (0%)",
-};
+// Missense amino-acid pathway's single-axis exon multiplier, keyed by the
+// shared exonPresence answer (see EXON_PRESENCE_OPTIONS). "few" carries
+// the old "residue not expressed" row's 0%.
+export const EXON_RELEVANCE_MULTIPLIER: Record<string, number> = { all: 1.0, most: 0.5, few: 0.0 };
 
 // Modify Impact only ever applies to positive initial scores (per the
 // mockup's own summary note: "Only positive initial impact scores are
@@ -1260,11 +1831,24 @@ export function nulParentCode(draft: NonsenseDraft): "NUL" | "CDS" {
 // escape sequences don't decode in plain JSX text (only inside actual
 // JS string literals) -- see the PredictedEffectSection.jsx history for
 // why that distinction matters here.
+//
+// Reviewer feedback D5 (Nov 2026): the dropdown shows only the short
+// label and its points; the criteria sentences (unchanged) moved to an
+// info panel beside it. Missense's Splice Effect pathway (Supplement 6)
+// asks the same three-way question with the same points, so it shares the
+// labels; its "likely" criterion drops the GT/AG wording, which is
+// specific to canonical splice sites (MIS_SPL_ASSESSMENT_LIKELY_CRITERION).
 export const SPL_ASSESSMENT_LABEL: Record<string, string> = {
-  likely: "Splicing change likely — an in silico splice predictor (e.g. SpliceAI, Pangolin) indicates the GT/AG dinucleotide change is predicted to disrupt normal splicing",
-  uncertain: "Splicing change uncertain — predictor score doesn't clearly support or rule out a splicing effect (+0.0)",
-  unlikely: "Splicing change unlikely — predictor indicates the variant is unlikely to disrupt normal splicing, e.g. a nearby cryptic or alternate splice site may compensate (−1.0)",
+  likely: "Likely — continue below",
+  uncertain: "Uncertain (+0.0)",
+  unlikely: "Unlikely (−1.0)",
 };
+export const SPL_ASSESSMENT_CRITERIA: Record<string, string> = {
+  likely: "An in silico splice predictor (e.g. SpliceAI, Pangolin) indicates the GT/AG dinucleotide change is predicted to disrupt normal splicing.",
+  uncertain: "The predictor score doesn't clearly support or rule out a splicing effect.",
+  unlikely: "The predictor indicates the variant is unlikely to disrupt normal splicing, e.g. a nearby cryptic or alternate splice site may compensate.",
+};
+export const MIS_SPL_ASSESSMENT_LIKELY_CRITERION = "An in silico splice predictor (e.g. SpliceAI, Pangolin) indicates the variant is predicted to disrupt normal splicing.";
 
 // Canonical Splice (Supplement 11) predictive evidence. Three "likely"
 // sub-paths feed the Molecular Mechanism matrix above (same rule as
@@ -1529,7 +2113,9 @@ export function misInformativeVariantsScore(d: MissenseDualPathwayData): number 
 // at -8/+6, then informative variants added and capped at -8/+9.
 export function misAminoAcidTotal(d: MissenseDualPathwayData): MisAminoAcidTotalResult {
   const initial = misPredictorScore(d.misAaPredictor!, d.misAaScore!);
-  const modified = modifiedScore(initial, d.misAaExonRelevance!);
+  // d.exonPresence: the record-level shared answer, overlaid onto the
+  // draft by the caller.
+  const modified = modifiedScore(initial, d.exonPresence!);
   // "nd"/"na" (fxnAaStatus) means this code contributes nothing to the
   // total, same as if no functional evidence had been entered at all --
   // a curator-asserted status should never be silently overridden by
@@ -1563,7 +2149,7 @@ export const MIS_SPL_ASSAY_BOOST_TIERS: Record<string, MisSplAssayBoostTier> = {
 // simpler single-axis modifiedScore, missing the LoF Mechanism axis
 // entirely.
 function misSpliceLikelyTotal(initial: number | null, d: MissenseDualPathwayData): MisSpliceLikelyTotalResult {
-  const modified = molecularMechanismModifiedScore(initial, d.misSplExonRelevance!, d.misSplLofMechanism!);
+  const modified = molecularMechanismModifiedScore(initial, d.exonPresence!, d.misSplLofMechanism!);
   const assayMult: Record<string, number> = { none: 0, partial: 0.5, full: 1 };
   const assayMultValue = assayMult[d.misSplAssay!];
   const withAssay = modified === null ? null : Math.max(0, Math.min(6, modified + (assayMultValue !== undefined ? modified * assayMultValue : 0)));

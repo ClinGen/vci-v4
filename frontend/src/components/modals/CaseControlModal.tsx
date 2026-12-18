@@ -104,12 +104,11 @@ export function CaseControlModal({
     : ""
 
   const clnCcsValue = clnCcsScore(draft.oddsRatio, draft.ciExcludes1)
-  const clnCcsDnvValue = clnCcsDnvScore(
-    modeOfInheritance,
-    draft.dnvPhenotypicSpecificity,
-    draft.dnvStatus,
-    draft.dnvParentalConfirmation,
-  )
+  const clnCcsDnvValue = clnCcsDnvScore(modeOfInheritance, {
+    phenotypicSpecificity: draft.dnvPhenotypicSpecificity,
+    deNovoStatus: draft.dnvStatus,
+    parentalConfirmation: draft.dnvParentalConfirmation,
+  })
   const clnCcsIsEligible = clnCcsEligible(draft.caseCount, draft.cohortSize)
 
   const handleSave = () => {

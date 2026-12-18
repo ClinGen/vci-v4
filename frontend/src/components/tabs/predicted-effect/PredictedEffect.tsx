@@ -23,7 +23,7 @@ import {
 import { ucscLinkForGenomicHgvs } from "../../../lib/genomeBrowserLinks";
 import { spliceAiLookupLink } from "../../../lib/spliceAiLink";
 import {
-  EXON_RELEVANCE_LABEL,
+  EXON_PRESENCE_OPTIONS,
   EXON_RELEVANCE_MATRIX_LABEL,
   LOF_MECHANISM_LABEL,
   MIS_PREDICTOR_THRESHOLDS,
@@ -153,7 +153,7 @@ const PredictedEffect = () => {
   const misAaResult = {
     initial: misAaInitial,
     modified: misAaInitial !== null && misAaInitial > 0 && peDraft.misAaExonRelevance
-      ? misAaInitial * ({ all: 1.0, most: 0.5, none: 0.0 }[peDraft.misAaExonRelevance] ?? 1.0)
+      ? misAaInitial * ({ all: 1.0, most: 0.5, few: 0.0 }[peDraft.misAaExonRelevance] ?? 1.0)
       : misAaInitial,
   };
   const misAaModifiedDisplay = misAaResult.modified;
@@ -566,7 +566,7 @@ const PredictedEffect = () => {
                             <FieldRow dense label="Exon relevance">
                               <select className="w-full border rounded p-1 bg-white text-xs" value={peDraft.misAaExonRelevance} onChange={(e) => updatePe("misAaExonRelevance", e.target.value)}>
                                 <option value="">Select...</option>
-                                {Object.entries(EXON_RELEVANCE_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                                {EXON_PRESENCE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                               </select>
                             </FieldRow>
                           )}
