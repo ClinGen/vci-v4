@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { cn, formatSignedScore } from "../../lib/utils"
+import { cn } from "../../lib/utils"
 
 interface ScoreBadgeProps {
   code: string
@@ -15,9 +15,16 @@ export function ScoreBadge({ code, value, size = "default" }: ScoreBadgeProps) {
   const glyph = isPos ? "+" : isNeg ? "−" : "0";
   const magnitude = Math.abs(n).toFixed(1);
 
+  // Red for pathogenic-direction, blue for benign-direction, gray for zero,
+  // following CLASSIFICATION_TONES (lib/scoring.ts) like the Summary banner
+  // and the header pill (prototype ui.jsx:192-242). Kept light because many
+  // sit inline next to section titles. The +/−/0 glyph and the hover text
+  // stay, so color is never the only signal.
   const tone = isPos
-    ? { border: "border-gray-300", bg: "bg-gray-200", text: "text-gray-800", glyphColor: "text-gray-700" }
-    : { border: "border-gray-300", bg: "bg-white", text: "text-gray-800", glyphColor: "text-gray-700" };
+    ? { border: "border-red-300", bg: "bg-red-100", text: "text-red-900", glyphColor: "text-red-700" }
+    : isNeg
+    ? { border: "border-blue-300", bg: "bg-blue-100", text: "text-blue-900", glyphColor: "text-blue-700" }
+    : { border: "border-gray-300", bg: "bg-gray-100", text: "text-gray-700", glyphColor: "text-gray-600" };
 
   const sizeClasses = size === "sm" ? "gap-1 border px-2 py-0.5 text-xs" : "gap-1.5 border-2 px-3 py-1.5 text-xs";
 
@@ -56,7 +63,7 @@ export function ResultBadge({ code, value = "Not Evaluated" }: { code: string; v
     <span
       className={cn(
         "text-xs font-mono px-2 py-0.5 rounded border",
-        isEvaluated ? "bg-amber-50 text-amber-800 border-amber-200" : "bg-gray-50 text-gray-400 border-gray-200",
+        isEvaluated ? "bg-amber-50 text-amber-800 border-amber-200" : "bg-gray-50 text-gray-500 border-gray-200",
       )}
     >
       {code} = {value}
@@ -71,27 +78,25 @@ interface CodeStatusBadgeProps {
   ready: boolean
 }
 
+// A code the curator marked No Data (amber) or Not Applicable (struck-through
+// gray) reads as ND or NA and nothing else (prototype ui.jsx:634-664). The
+// computed value is kept, so switching back with CodeStatusSelect loses
+// nothing, but it isn't shown: "ND (computed: 0.0)" reads as though the code
+// scored 0.0. When status is "score", the code shows its value only once the
+// caller says the section's documentation requirement is met (`ready`);
+// until then it shows NE (Not Evaluated).
 export function CodeStatusBadge({ code, status, rawValue, ready }: CodeStatusBadgeProps) {
   if (status === "na" || status === "nd") {
     const label = status === "na" ? "NA" : "ND";
     const toneClasses = status === "na"
-      ? "bg-gray-100 text-gray-400 border-gray-300 line-through"
+      ? "bg-gray-100 text-gray-500 border-gray-300 line-through"
       : "bg-amber-50 text-amber-700 border-amber-200";
-    return (
-      <span className="inline-flex items-center gap-1.5">
-        <span className={cn("text-xs font-mono px-2 py-0.5 rounded border", toneClasses)}>{code} = {label}</span>
-        {rawValue !== null && ready && (
-          <span className="text-[10px] text-gray-400 italic whitespace-nowrap">
-            (computed: {formatSignedScore(rawValue)})
-          </span>
-        )}
-      </span>
-    );
+    return <span className={cn("text-xs font-mono px-2 py-0.5 rounded border", toneClasses)}>{code} = {label}</span>;
   }
   if (rawValue !== null && ready) {
     return <ScoreBadge code={code} value={rawValue} />;
   }
-  return <span className="text-xs font-mono px-2 py-0.5 rounded border bg-gray-50 text-gray-400 border-gray-200">{code} = NE</span>;
+  return <span className="text-xs font-mono px-2 py-0.5 rounded border bg-gray-50 text-gray-500 border-gray-200">{code} = NE</span>;
 }
 
 interface CodeStatusSelectProps {

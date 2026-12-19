@@ -5,6 +5,41 @@
 //
 // The response's data.OpenCRAVAT[0].entContent block is a rich per-tool
 // annotation object (OpenCRAVAT, aggregating dbNSFP and friends).
+//
+// Only the tools in the app's predictor tables are mapped (REVEL,
+// AlphaMissense, BayesDel, ESM1b, MutPred2, VARITY_R, VEST4, CADD,
+// PrimateAI-3D, SIFT, Mutation Taster, PROVEAN). OpenCRAVAT returns more
+// (FATHMM, MetaLR/RNN/SVM, DANN, ...); adding one means adding it to the
+// predictor tables too.
+//
+// Each tool's own ACMG pp3_pathogenic/bp4_benign strength and prediction
+// call (e.g. "Deleterious") are deliberately not extracted: the predictor
+// table shows raw scores for the curator to interpret under their own
+// criteria specification, not LDH's calibration.
+//
+// REVEL's block is shaped differently from the others: entContent.revel =
+// { all: [[transcript_id, score, rankscore, "", pp3_or_bp4], ...], ... },
+// one row per transcript. The first number in a row is used as the score
+// (dbNSFP's score-before-rankscore order). transcript_id is only reported
+// when there's exactly one row, since with several there's no knowing
+// which transcript the single score shown elsewhere belongs to.
+//
+// Versions: entContent.module_versions holds { datasource, version } per
+// tool (e.g. revel: { datasource: "v4.3a", version: "2024.07.30" }),
+// checked against the live record for the demo variant CA000072 on
+// 2026-12-18. The prototype guessed "base" and "annotator_version",
+// neither of which exists, so every version came back null; those two
+// stay as fallbacks.
+//
+// entContent.clinvar is extracted too: its "id" is the ClinVar Variation
+// ID (12351 for CA000072, the same ID the Allele Registry gives), while
+// "clinvar_allele_id" is a different number, the Allele ID, kept in its
+// own field so the two are never confused. The curation screen uses the
+// Variation ID as a fallback when the Allele Registry didn't provide one.
+//
+// Field names for a couple of tools were a judgment call about which
+// sub-field matches the table's single "score" column (BayesDel reports
+// separate addAF and noAF scores; addAF is used).
 
 import { viaProxy } from "./apiProxyConfig";
 
@@ -79,12 +114,14 @@ interface OpenCravatContent {
   mutationtaster?: ScoreBlock;
   provean?: ScoreBlock;
   clinvar?: ClinvarLdhBlock;
+  module_versions?: Record<string, { datasource?: string | number | null; version?: string | null }>;
   base?: Record<string, { version?: string }>;
   annotator_version?: Record<string, { version?: string }>;
   [key: string]: unknown;
 }
 
-interface LdhResponse {
+// The LDH record, trimmed to what this client reads.
+export interface LdhResponse {
   data?: {
     OpenCRAVAT?: Array<{ entContent: OpenCravatContent }>;
   };
@@ -114,7 +151,7 @@ export interface LdhPredictorResult {
   raw: OpenCravatContent;
 }
 
-// REVEL's confirmed shape -- see file header. Returns { score,
+// REVEL's shape -- see file header. Returns { score,
 // transcriptId }, transcriptId only set when unambiguous.
 function extractRevel(block: RevelBlock | undefined): { score: number | null; transcriptId: string | null } {
   const rows = Array.isArray(block?.all) ? block!.all : [];
@@ -127,7 +164,9 @@ function extractRevel(block: RevelBlock | undefined): { score: number | null; tr
 
 type ToolExtractor = (block: Record<string, unknown>) => { score: number | null | undefined; transcriptId: string | null };
 
-// Maps { app tool name: [openCravatKey, extractor] }.
+// Maps { app tool name: [openCravatKey, extractor] }. Every extractor
+// returns { score, transcriptId }; transcriptId is null except where
+// present (AlphaMissense) or derived (REVEL, see extractRevel).
 const TOOL_MAP: Array<[string, string, ToolExtractor]> = [
   ["REVEL", "revel", extractRevel as ToolExtractor],
   ["AlphaMissense", "alphamissense", (b) => ({ score: (b as AlphaMissenseBlock).am_pathogenicity ?? null, transcriptId: (b as AlphaMissenseBlock).transcript_id || null })],
@@ -143,12 +182,19 @@ const TOOL_MAP: Array<[string, string, ToolExtractor]> = [
   ["PROVEAN", "provean", (b) => ({ score: (b as ScoreBlock).score ?? null, transcriptId: null })],
 ];
 
-// Best-effort lookup for a tool's { datasource, version } metadata.
+// A tool's version from module_versions (see file header), falling back
+// to the prototype's two guesses.
 function versionFor(openCravat: OpenCravatContent, key: string): string | null {
-  return openCravat?.base?.[key]?.version || openCravat?.annotator_version?.[key]?.version || null;
+  return (
+    openCravat?.module_versions?.[key]?.version ||
+    openCravat?.base?.[key]?.version ||
+    openCravat?.annotator_version?.[key]?.version ||
+    null
+  );
 }
 
-// entContent.clinvar's own fields.
+// entContent.clinvar's own fields: "id" is the Variation ID,
+// "clinvar_allele_id" the Allele ID (see file header).
 function extractClinvarFromLdh(clinvarBlock: ClinvarLdhBlock | undefined): ClinvarFromLdh | null {
   if (!clinvarBlock) return null;
   return {

@@ -1,3 +1,5 @@
+import type { ClinVarGermlineSubmission } from "./clinvarClient";
+
 export const CLINGEN_PREDICTORS = [
   { tool: "REVEL", version: "1.3", scoreRange: "0 to 1 (higher = more likely damaging)" },
   { tool: "AlphaMissense", scoreRange: "0 to 1 (higher = more likely damaging)" },
@@ -17,7 +19,10 @@ export const OTHER_PREDICTORS = [
   { tool: "PROVEAN", scoreRange: "-14 to 14 (lower = more likely damaging)" },
 ] as const;
 
-export const GERMLINE_INTERPRETATIONS: unknown[] = [];
+// What General Information's Germline Interpretations table falls back to
+// before ClinVar data arrives. Empty, as in the prototype: with nothing to
+// list, the table says no ClinVar data has been fetched yet.
+export const GERMLINE_INTERPRETATIONS: readonly ClinVarGermlineSubmission[] = [];
 
 export function criteriaSpecOptionsFor(geneSymbol: string | null | undefined): string[] {
   if (!geneSymbol) return [];

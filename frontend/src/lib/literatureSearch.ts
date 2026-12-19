@@ -45,7 +45,13 @@ export function buildVariantSearchTerms({ codingChange, proteinChange, rsid, gen
   const terms = new Set<string>();
 
   if (codingChange) {
-    const bare = codingChange.replace(/^.*:c\./, "").replace(/^c\./, "");
+    // Drop a trailing "(...)" first: a Community Standard Title ends with
+    // the protein change in parentheses, which would otherwise end up in
+    // the coding term ("215C>G (p.Pro72Arg)" matches nothing).
+    const bare = codingChange
+      .replace(/\s*\([^()]*\)\s*$/, "")
+      .replace(/^.*:c\./, "")
+      .replace(/^c\./, "");
     terms.add(bare);
     const spaced = bare.replace(/^(-?\d+(?:[+-]\d+)?)([A-Za-z]+>[A-Za-z]+)$/, "$1 $2");
     if (spaced !== bare) terms.add(spaced);

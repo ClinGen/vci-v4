@@ -3,6 +3,9 @@ import { sourceKind } from "../lib/sourceDetail"
 
 interface SourceDetailFieldsProps {
   source: string
+  // Passed to every FieldRow: labels above their controls, for the proband
+  // form's narrow identity column.
+  stacked?: boolean
   pmid: string
   setPmid: (v: string) => void
   labName: string
@@ -14,7 +17,7 @@ interface SourceDetailFieldsProps {
 }
 
 export default function SourceDetailFields({
-  source, pmid, setPmid,
+  source, pmid, setPmid, stacked,
   labName, setLabName, databaseName, setDatabaseName, otherDescription, setOtherDescription,
 }: SourceDetailFieldsProps) {
   const kind = sourceKind(source);
@@ -22,10 +25,10 @@ export default function SourceDetailFields({
 
   if (kind === "pmid") {
     return (
-      <FieldRow label="Literature identifier" required empty={!pmid}>
+      <FieldRow stacked={stacked} label="Literature identifier" required empty={!pmid}>
         <input
           type="text"
-          className="w-56 border rounded-md p-2 text-xs font-mono"
+          className={`${stacked ? "w-full" : "w-56"} border rounded-md p-2 text-xs font-mono`}
           placeholder="e.g. 30311390, or a DOI/PMCID/other identifier"
           value={pmid}
           onChange={(e) => setPmid(e.target.value)}
@@ -37,7 +40,7 @@ export default function SourceDetailFields({
 
   if (kind === "lab") {
     return (
-      <FieldRow label={source === "Clinic" ? "Clinic name" : "Lab name"} required empty={!labName.trim()}>
+      <FieldRow stacked={stacked} label={source === "Clinic" ? "Clinic name" : "Lab name"} required empty={!labName.trim()}>
         <input
           className="w-full border rounded-md p-2 text-xs"
           placeholder={source === "Clinic" ? "e.g. Boston Children's Hospital Genetics Clinic" : "e.g. Stanford Medical Clinical Genomics Laboratory"}
@@ -50,7 +53,7 @@ export default function SourceDetailFields({
 
   if (kind === "database") {
     return (
-      <FieldRow label="Database name" required empty={!databaseName.trim()}>
+      <FieldRow stacked={stacked} label="Database name" required empty={!databaseName.trim()}>
         <input
           className="w-full border rounded-md p-2 text-xs"
           placeholder="e.g. ClinVar, gnomAD, HGMD, LOVD"
@@ -62,7 +65,7 @@ export default function SourceDetailFields({
   }
 
   return (
-    <FieldRow label="Describe the source" required empty={!otherDescription.trim()}>
+    <FieldRow stacked={stacked} label="Describe the source" required empty={!otherDescription.trim()}>
       <input
         className="w-full border rounded-md p-2 text-xs"
         placeholder="e.g. Personal communication with the referring clinician"

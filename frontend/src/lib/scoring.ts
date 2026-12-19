@@ -140,6 +140,11 @@ export interface SplCapsResult {
   finalCap: [number, number];
 }
 
+export interface NulCapsResult {
+  combinedCap: [number, number];
+  finalCap: [number, number];
+}
+
 export interface MisAminoAcidTotalResult {
   initial: number | null;
   modified: number | null;
@@ -1993,6 +1998,30 @@ export function splCaps(assessment: string): SplCapsResult {
 export function misSplCaps(misSplImpact: string): SplCapsResult {
   if (misSplImpact === "unlikely") return { fxnCap: [-8, 0], combinedCap: [-8, 0], finalCap: [-8, 0] };
   return { fxnCap: [-8, 8], combinedCap: [-8, 9], finalCap: [-8, 10] }; // "uncertain"
+}
+
+// Nonsense's caps (Supplement 8's point-table figures): prediction +
+// functional is capped at -8/+10 for the NUL_ family and -8/+9 for the
+// CDS_ family (a lower ceiling, since a CDS_ VBC isn't necessarily a
+// complete loss-of-function variant the way a NUL_ one is), and the
+// total, after Informative Variants, at -8/+10 for both. Nonsense has no
+// separate FXN cap. The prototype applies these values inline in its
+// shell (VariantAnalysisShell.jsx, peCombinedPredFxn and peTotalScore),
+// not in its scoring.js, so this is the one export a parity check
+// against the prototype's scoring.js has no counterpart for. As in the
+// prototype, anything other than NUL_PRD gets the CDS_ ceiling.
+export function nulCaps(initialCode: string | null): NulCapsResult {
+  return { combinedCap: [-8, initialCode === "NUL_PRD" ? 10 : 9], finalCap: [-8, 10] };
+}
+
+// Population Observations subtotal: POP_FRQ + POP_HMZ, floored at -10 (the
+// Summary table's POP range). Null when neither code has a score. Like
+// nulCaps, the prototype applies this inline in its shell
+// (VariantAnalysisShell.jsx, popSubtotal), not in its scoring.js, so a
+// parity check against scoring.js has no counterpart for it.
+export function popSubtotalScore(popFrq: number | null, popHmz: number | null): number | null {
+  if (popFrq === null && popHmz === null) return null;
+  return Math.max(-10, (popFrq || 0) + (popHmz || 0));
 }
 
 

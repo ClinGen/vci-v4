@@ -1,10 +1,14 @@
+import type { ReactNode } from "react"
 import { FieldRow } from "./Modal"
 
 interface MolecularMechanismMatrixFieldProps {
   lofMechanism: string
+  // The current exon answer; used only for the fraction line.
   exonRelevance: string
   onLofMechanismChange: (value: string) => void
-  onExonRelevanceChange: (value: string) => void
+  // The exon question, rendered by the caller (prototype ui.jsx:570-576). It's
+  // the record-level shared answer, so this component doesn't own it.
+  exonField: ReactNode
   lofMechanismLabel: Record<string, string>
   exonRelevanceLabel: Record<string, string>
   initialScore: number
@@ -13,8 +17,13 @@ interface MolecularMechanismMatrixFieldProps {
   matrixFractionFn: (row: string, col: string) => number | undefined
 }
 
+// The "Molecular Mechanism and Exon Relevance Matrix" picker (LoF Mechanism
+// Classification x Exon Relevance), shared by nonsense's three sub-paths
+// (Supplement 8) and canonical splice's three "likely" sub-paths
+// (Supplement 11). `fraction` is the multiplier for the current selections,
+// computed by lib/scoring.ts (undefined until both are chosen).
 export function MolecularMechanismMatrixField({
-  lofMechanism, exonRelevance, onLofMechanismChange, onExonRelevanceChange,
+  lofMechanism, exonRelevance, onLofMechanismChange, exonField,
   lofMechanismLabel, exonRelevanceLabel, initialScore, modifiedScore, fraction, matrixFractionFn,
 }: MolecularMechanismMatrixFieldProps) {
   return (
@@ -25,14 +34,7 @@ export function MolecularMechanismMatrixField({
           {Object.entries(lofMechanismLabel).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       </FieldRow>
-      <FieldRow label="Exon(s) containing VBC present in..." required empty={!exonRelevance}>
-        <select className="w-full border rounded-md p-2 bg-white text-xs" value={exonRelevance} onChange={(e) => onExonRelevanceChange(e.target.value)}>
-          <option value="">Select...</option>
-          <option value="all">All clinically-relevant transcripts</option>
-          <option value="most">Most clinically-relevant transcripts</option>
-          <option value="few">Few clinically-relevant transcripts</option>
-        </select>
-      </FieldRow>
+      {exonField}
       {exonRelevance && lofMechanism && fraction !== undefined && (
         <div className="px-3 py-2 text-xs text-indigo-600">
           Fraction applied: {"×"}{fraction.toFixed(2)}

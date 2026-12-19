@@ -2,37 +2,31 @@ import { useState } from "react"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import { Badge } from "./ui/Badge"
 import { Table, THead, TBody, TR, TH, TD } from "./ui/Table"
+import type { TranscriptRow } from "../lib/ensemblClient"
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-export interface TranscriptRow {
-  /** Nucleotide change label (e.g. "NM_000546.6:c.422G>A"). */
-  change: string
-  /** Exon number in "N/M" format, or empty if intronic. */
-  exon: string
-  /** Intron number in "N/M" format, or empty if exonic. */
-  intron?: string
-  /** Protein change (e.g. "p.Arg141His"). */
-  protein: string
-  /** Molecular consequence (e.g. "missense_variant"). */
-  consequence: string
-  /** Whether this is the MANE Select transcript. */
-  mane?: boolean
-  /** Whether this is a MANE Plus Clinical transcript. */
-  manePlusClinical?: boolean
-}
+/* RefSeq and Ensembl transcript tables from an Ensembl VEP lookup
+   (prototype components/TranscriptTables.jsx). Only MANE Select (and MANE
+   Plus Clinical, if one exists) show by default; expanding reveals the
+   rest, ordered so the most clinically relevant come first:
+     1. MANE Select
+     2. MANE Plus Clinical
+     3. Transcripts whose locus (exon, or intron for splice variants) or
+        molecular consequence differs from MANE Select's: the ones worth a
+        curator's attention
+     4. Transcripts that match MANE Select on both, shaded gray at the
+        bottom, since they add nothing MANE Select doesn't show
+   Rows only ever come from a lookup: before one, the tables say "not
+   fetched yet" rather than showing another variant's transcripts. */
 
 interface Locus {
   kind: "exon" | "intron"
   value: string
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
+// VEP fills `exon` only for consequences inside exonic sequence; splice
+// donor/acceptor variants are intronic, with `intron` filled instead
+// ("N/M"). Treating both as one locus keeps a splice variant's table from
+// being a column of blanks and lets the MANE grouping work for it.
 function rowLocus(r: TranscriptRow): Locus | null {
   if (r.exon) return { kind: "exon", value: r.exon }
   if (r.intron) return { kind: "intron", value: r.intron }
@@ -47,28 +41,6 @@ function formatLocus(locus: Locus | null): string {
 function sameLocus(a: Locus | null, b: Locus | null): boolean {
   return !!a && !!b && a.kind === b.kind && a.value === b.value
 }
-
-// ---------------------------------------------------------------------------
-// LocusMatchSummary
-// ---------------------------------------------------------------------------
-
-function LocusMatchSummary({ rows, maneRow }: { rows: TranscriptRow[]; maneRow: TranscriptRow }) {
-  const maneLocus = rowLocus(maneRow)
-  if (!maneLocus) return null
-  const withLocus = rows.filter((r) => r !== maneRow && rowLocus(r))
-  if (withLocus.length === 0) return null
-  const matching = withLocus.filter((r) => sameLocus(rowLocus(r), maneLocus))
-  return (
-    <p className="text-[11px] text-gray-500 px-3 py-1.5 border-t border-gray-200 bg-gray-50">
-      Reference: {matching.length} of {withLocus.length} other listed transcripts share MANE Select's{" "}
-      {formatLocus(maneLocus).toLowerCase()} -- use your own judgment on which of these are clinically relevant.
-    </p>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// TranscriptTable sub-component
-// ---------------------------------------------------------------------------
 
 interface TranscriptTableProps {
   title: string
@@ -119,25 +91,22 @@ function TranscriptTable({ title, rows, hasFetched }: TranscriptTableProps) {
               ))
             ) : (
               <TR>
-                <TD colSpan={4} className="text-gray-400 italic text-center py-3">
+                <TD colSpan={4} className="text-gray-500 italic text-center py-3">
                   {hasFetched
-                    ? "No MANE Select/Plus Clinical transcript on file -- expand to see all transcripts."
+                    ? "No MANE Select/Plus Clinical transcript on file — expand to see all transcripts."
                     : "Not fetched yet -- see External Data Sources on this tab."}
                 </TD>
               </TR>
             )}
           </TBody>
         </Table>
-        {maneRow && <LocusMatchSummary rows={rows} maneRow={maneRow} />}
         {(different.length > 0 || sameAsMane.length > 0) && (
           <button
             onClick={() => setShowAll(!showAll)}
             className="w-full flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-blue-700 border-t border-gray-200 hover:bg-blue-50 transition-colors"
           >
             {showAll ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-            {showAll
-              ? "Show only MANE Select/Plus Clinical"
-              : `Show all transcripts (${different.length + sameAsMane.length} more)`}
+            {showAll ? "Show only MANE Select/Plus Clinical" : `Show all transcripts (${different.length + sameAsMane.length} more)`}
           </button>
         )}
       </div>
@@ -145,14 +114,10 @@ function TranscriptTable({ title, rows, hasFetched }: TranscriptTableProps) {
   )
 }
 
-// ---------------------------------------------------------------------------
-// TranscriptTables (main export)
-// ---------------------------------------------------------------------------
-
 interface TranscriptTablesProps {
-  /** Ensembl transcript rows from a VEP fetch. Null if not fetched yet. */
+  // Rows from an Ensembl VEP lookup (lib/ensemblClient.ts); missing until
+  // one succeeds.
   ensemblRows?: TranscriptRow[] | null
-  /** RefSeq transcript rows from a VEP fetch. Null if not fetched yet. */
   refSeqRows?: TranscriptRow[] | null
 }
 

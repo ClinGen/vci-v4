@@ -2,6 +2,8 @@
 // record-level (one list per variant, not per source/search), deduped
 // by PMID since the same paper can turn up via more than one search.
 
+import { sourceKind } from "./sourceDetail";
+
 // --- Types ---
 
 export type CandidateReviewStatus =
@@ -39,11 +41,14 @@ interface ProbandEntry {
   };
 }
 
+// A proband entry keeps its PMID in sourceDetail, a case-control entry in
+// sourcePmid.
 interface LiteratureOnlyEntry {
   data?: {
     sourceDetail?: {
       pmid?: string;
     };
+    sourcePmid?: string;
   };
 }
 
@@ -56,39 +61,27 @@ export interface CollectKnownPmidsInput {
 
 // Every PMID already on record anywhere in this variant's own curated
 // evidence -- so a fresh search result that's already been curated can
-// be flagged instead of presented as new.
+// be flagged instead of presented as new. The prototype only counted
+// saved probands whose source was "literature", a value the Source select
+// never offers ("PMID" is the PMID source), so it never matched them; and
+// it missed case-control entries' PMIDs.
 export function collectKnownPmids({ savedProbands, clnCcsSaved, clnCcsSourcePmid, literatureOnlyEntries }: CollectKnownPmidsInput): Set<string> {
   const pmids = new Set<string>();
   (savedProbands || []).forEach((p) => {
-    if (p.source === "literature" && p.sourceDetail?.pmid) pmids.add(String(p.sourceDetail.pmid).trim());
+    if (sourceKind(p.source) === "pmid" && p.sourceDetail?.pmid) pmids.add(String(p.sourceDetail.pmid).trim());
   });
   if (clnCcsSaved && clnCcsSourcePmid) pmids.add(String(clnCcsSourcePmid).trim());
   (literatureOnlyEntries || []).forEach((e) => {
-    const pmid = e.data?.sourceDetail?.pmid;
+    const pmid = e.data?.sourceDetail?.pmid || e.data?.sourcePmid;
     if (pmid) pmids.add(String(pmid).trim());
   });
   return pmids;
 }
 
-// --- Reference-publication suppression list -- GLOBAL, not per-variant.
-const REFERENCE_PUBLICATIONS_STORAGE_KEY = "vci-reference-publication-pmids";
-
-export function loadReferencePublicationPmids(): Set<string> {
-  try {
-    const raw = localStorage.getItem(REFERENCE_PUBLICATIONS_STORAGE_KEY);
-    return new Set(raw ? JSON.parse(raw) as string[] : []);
-  } catch {
-    return new Set();
-  }
-}
-
-export function saveReferencePublicationPmids(pmidSet: Set<string>): void {
-  try {
-    localStorage.setItem(REFERENCE_PUBLICATIONS_STORAGE_KEY, JSON.stringify(Array.from(pmidSet)));
-  } catch {
-    // Storage unavailable -- the list just won't persist across a reload.
-  }
-}
+// The reference-publication suppression list (PMIDs hidden for every
+// curator on every variant) is the store's (store/slices/literature.ts),
+// session-only until the API keeps a shared list. The prototype kept it in
+// the browser's localStorage.
 
 // Merges a fresh batch of search hits into the existing candidate list.
 export function mergeCandidates(
@@ -130,24 +123,6 @@ export function mergeCandidates(
     }
   });
   return Array.from(byPmid.values());
-}
-
-export function setCandidateReview(
-  candidates: CandidatePaper[],
-  pmid: string,
-  updates: { reviewStatus: CandidateReviewStatus; reviewedBy?: string | null; note?: string },
-): CandidatePaper[] {
-  return candidates.map((c) =>
-    c.pmid === pmid
-      ? {
-          ...c,
-          reviewStatus: updates.reviewStatus,
-          reviewedBy: updates.reviewedBy ?? c.reviewedBy,
-          reviewedAtMs: Date.now(),
-          note: updates.note ?? c.note,
-        }
-      : c,
-  );
 }
 
 export interface CandidateReviewOption {

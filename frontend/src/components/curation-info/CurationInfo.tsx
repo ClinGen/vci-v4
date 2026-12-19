@@ -1,15 +1,18 @@
-import { useState } from "react";
-import { useTabContext } from "../../contexts/useTabContext";
+import { useAppDispatch, useAppSelector } from "../../store/hooks";
+import { selectLiteratureOnlyEntries } from "../../store/slices/clinical";
+import { selectActiveTab, setActiveTab } from "../../store/slices/ui";
+import { selectSectionNav } from "../../store/selectors/navigation";
+import { isSectionKey, type TabId } from "../../store/sections";
 import { StatusPill, MiniScoreBadge } from "../ui/StatusPill";
 import { Check } from "lucide-react";
 
 interface NavChild {
-  id: string;
+  id: TabId;
   label: string;
 }
 
 interface NavItem {
-  id?: string;
+  id?: TabId;
   label: string;
   children?: NavChild[];
 }
@@ -37,65 +40,28 @@ const navItems: NavItem[] = [
   { id: "literature-for-variant", label: "Literature" },
 ];
 
-type SectionId = "general-information" | "population" | "clinical" | "predicted-effect" | "functional" | "informative-variants";
-
-type SectionStatus = "not-started" | "in-progress" | "complete";
-
-interface SectionScore {
-  code: string;
-  value: number;
-}
-
-const SCOREABLE_SECTIONS: SectionId[] = [
-  "general-information", "population", "clinical",
-  "predicted-effect", "functional", "informative-variants",
-];
-
 const CurationInfo = () => {
-  const { activeTab, setActiveTab } = useTabContext();
+  const activeTab = useAppSelector(selectActiveTab);
+  const sectionNav = useAppSelector(selectSectionNav);
+  const dispatch = useAppDispatch();
+  // Sources on the Literature tab that aren't in Clinical and Locus
+  // (VAS:2457-2464).
+  const literatureOnlyCount = useAppSelector(selectLiteratureOnlyEntries).length;
 
-  const [sectionComplete] = useState<Record<SectionId, boolean>>({
-    "general-information": false,
-    population: false,
-    clinical: false,
-    "predicted-effect": false,
-    functional: false,
-    "informative-variants": false,
-  });
-
-  const [publishedScores] = useState<Record<string, SectionScore | null>>({
-    population: null,
-    clinical: null,
-    "predicted-effect": null,
-    functional: null,
-    "informative-variants": null,
-  });
-
-  const status: Record<SectionId, SectionStatus> = {
-    "general-information": sectionComplete["general-information"] ? "complete" : "in-progress",
-    population: sectionComplete.population ? "complete" : "not-started",
-    clinical: sectionComplete.clinical ? "complete" : "not-started",
-    "predicted-effect": sectionComplete["predicted-effect"] ? "complete" : "not-started",
-    functional: sectionComplete.functional ? "complete" : "not-started",
-    "informative-variants": sectionComplete["informative-variants"] ? "complete" : "not-started",
-  };
-
-  const renderTracker = (sectionId: string) => {
-    if (!SCOREABLE_SECTIONS.includes(sectionId as SectionId)) return null;
-
-    const score = publishedScores[sectionId];
-    if (score) {
+  // A section's published score once saved (with a check once complete),
+  // otherwise its status pill.
+  const renderTracker = (id: TabId) => {
+    if (!isSectionKey(id)) return null;
+    const { status, complete, publishedScore } = sectionNav[id];
+    if (publishedScore) {
       return (
         <span className="flex items-center gap-1">
-          <MiniScoreBadge code={score.code} value={score.value} />
-          {sectionComplete[sectionId as SectionId] && (
-            <Check className="h-3 w-3 text-green-600 flex-none" />
-          )}
+          <MiniScoreBadge code={publishedScore.code} value={publishedScore.value} />
+          {complete && <Check className="h-3 w-3 text-green-600 flex-none" />}
         </span>
       );
     }
-
-    return <StatusPill status={status[sectionId as SectionId]} />;
+    return <StatusPill status={status} />;
   };
 
   return (
@@ -113,7 +79,7 @@ const CurationInfo = () => {
                   {item.children.map((child) => (
                     <button
                       key={child.id}
-                      onClick={() => setActiveTab(child.id)}
+                      onClick={() => dispatch(setActiveTab(child.id))}
                       className={`w-full text-left px-3 py-2 rounded-md text-xs font-medium transition-colors ${
                         activeTab === child.id
                           ? "bg-blue-100 text-blue-700 border-l-4 border-blue-500"
@@ -130,7 +96,7 @@ const CurationInfo = () => {
               </div>
             ) : (
               <button
-                onClick={() => setActiveTab(item.id!)}
+                onClick={() => dispatch(setActiveTab(item.id!))}
                 className={`w-full text-left px-3 py-2 rounded-md text-xs font-medium transition-colors ${
                   activeTab === item.id
                     ? "bg-blue-100 text-blue-700 border-l-4 border-blue-500"
@@ -139,6 +105,14 @@ const CurationInfo = () => {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span>{item.label}</span>
+                  {item.id === "literature-for-variant" && literatureOnlyCount > 0 && (
+                    <span
+                      className="flex-none min-w-[1.25rem] h-5 px-1 rounded-full bg-amber-100 text-amber-800 text-xs font-semibold flex items-center justify-center"
+                      title={`${literatureOnlyCount} source${literatureOnlyCount === 1 ? "" : "s"} not yet in Clinical and Locus`}
+                    >
+                      {literatureOnlyCount}
+                    </span>
+                  )}
                 </div>
               </button>
             )}

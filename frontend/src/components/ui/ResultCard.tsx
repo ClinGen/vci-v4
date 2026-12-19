@@ -17,7 +17,7 @@ export function ResultCard({ tone = "neutral", guidance, children }: ResultCardP
     <div className={cn("border rounded-md p-2.5", toneClasses[tone] || toneClasses.neutral)}>
       {guidance && (
         <div className="mb-2 pb-2 border-b border-gray-200">
-          <div className="text-[10px] font-mono uppercase tracking-wide text-gray-400 mb-1">Per Criteria Spec</div>
+          <div className="text-[10px] font-mono uppercase tracking-wide text-gray-500 mb-1">Per Criteria Spec</div>
           <div className="text-xs text-gray-700">{guidance}</div>
         </div>
       )}

@@ -2,29 +2,17 @@ import { useState } from "react"
 import { CornerDownRight } from "lucide-react"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../../ui/Card"
 import { Button } from "../../ui/Button"
-
-interface AuditEntry {
-  time: string
-  who: string
-  action: string
-  codes?: string
-  detail?: string
-}
-
-interface PrivateNote {
-  id: string
-  who: string
-  time: string
-  text: string
-  code?: string
-  source?: string
-  parentId?: string
-}
-
-interface RecordSource {
-  key: string
-  label: string
-}
+import { useAppDispatch, useAppSelector } from "../../../store/hooks"
+import {
+  addPrivateNote,
+  formatAuditTime,
+  selectAuditEntries,
+  selectPrivateNotes,
+  type AuditEntry,
+  type NoteTags,
+  type PrivateNote,
+} from "../../../store/slices/audit"
+import { selectRecordCodes, selectRecordSources, type RecordSource } from "../../../store/selectors/auditTrail"
 
 function SubTabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
@@ -50,9 +38,9 @@ function SystemNotesTable({ auditLog }: { auditLog: AuditEntry[] }) {
           <span className="flex-none w-40">Code(s)</span>
           <span>Detail</span>
         </div>
-        {auditLog.slice().reverse().map((entry, i) => (
-          <div key={i} className="flex items-start gap-4 px-3 py-2.5 text-xs">
-            <span className="font-mono text-xs text-gray-400 flex-none w-32">{entry.time}</span>
+        {auditLog.slice().reverse().map((entry) => (
+          <div key={entry.id} className="flex items-start gap-4 px-3 py-2.5 text-xs">
+            <span className="font-mono text-xs text-gray-500 flex-none w-32">{formatAuditTime(entry.at)}</span>
             <span className="text-gray-600 flex-none w-24">{entry.who}</span>
             <span className="text-gray-800 font-medium flex-none w-56">{entry.action}</span>
             <span className="flex-none w-40">
@@ -62,7 +50,7 @@ function SystemNotesTable({ auditLog }: { auditLog: AuditEntry[] }) {
           </div>
         ))}
       </div>
-      <p className="text-xs text-gray-400 italic mt-3">
+      <p className="text-xs text-gray-500 italic mt-3">
         System-generated log — an entry is added automatically every time a curator saves, scores, or reopens a
         section (Mode of Inheritance, Start Scoring, proband saves, variant-type switches, Mark Complete),
         with the evidence code(s) affected where applicable. Not persisted across sessions in this mockup.
@@ -119,7 +107,7 @@ function NoteComposer({ recordCodes, recordSources, onSubmit, onCancel, autoFocu
         <Button size="sm" disabled={!text.trim()} onClick={submit}>Post</Button>
       </div>
       {recordSources.length === 0 && (
-        <p className="text-xs text-gray-400">No manually-entered sources (PMIDs, variant IDs, etc.) in the record yet to tag.</p>
+        <p className="text-xs text-gray-500">No manually-entered sources (PMIDs, variant IDs, etc.) in the record yet to tag.</p>
       )}
     </div>
   )
@@ -133,7 +121,7 @@ function NoteRow({ note, depth, replies, replyingTo, setReplyingTo, recordCodes,
   setReplyingTo: (id: string | null) => void
   recordCodes: string[]
   recordSources: RecordSource[]
-  onReply: (text: string, tags: { code: string; source: string; parentId?: string }) => void
+  onReply: (text: string, tags: NoteTags) => void
 }) {
   const childReplies = replies.filter((r) => r.parentId === note.id)
   return (
@@ -141,7 +129,7 @@ function NoteRow({ note, depth, replies, replyingTo, setReplyingTo, recordCodes,
       <div className="py-2.5">
         <div className="flex items-baseline gap-2 text-xs text-gray-500">
           <span className="font-semibold text-gray-700">{note.who}</span>
-          <span className="font-mono">{note.time}</span>
+          <span className="font-mono">{formatAuditTime(note.at)}</span>
         </div>
         <p className="text-xs text-gray-800 mt-0.5">{note.text}</p>
         {(note.code || note.source) && (
@@ -186,7 +174,7 @@ function PrivateNotesPanel({ privateNotes, recordCodes, recordSources, onAddNote
   privateNotes: PrivateNote[]
   recordCodes: string[]
   recordSources: RecordSource[]
-  onAddNote: (text: string, tags: { code: string; source: string; parentId?: string }) => void
+  onAddNote: (text: string, tags: NoteTags) => void
 }) {
   const [replyingTo, setReplyingTo] = useState<string | null>(null)
   const topLevel = privateNotes.filter((n) => !n.parentId)
@@ -199,7 +187,7 @@ function PrivateNotesPanel({ privateNotes, recordCodes, recordSources, onAddNote
         onSubmit={(text, tags) => onAddNote(text, tags)}
       />
       {topLevel.length === 0 ? (
-        <p className="text-xs text-gray-400 italic">No internal notes yet. Notes here are visible to every curator working on this record.</p>
+        <p className="text-xs text-gray-500 italic">No internal notes yet. Notes here are visible to every curator working on this record.</p>
       ) : (
         <div className="border border-gray-200 rounded-md divide-y divide-gray-100 px-3">
           {topLevel.map((note) => (
@@ -211,7 +199,7 @@ function PrivateNotesPanel({ privateNotes, recordCodes, recordSources, onAddNote
           ))}
         </div>
       )}
-      <p className="text-xs text-gray-400 italic">
+      <p className="text-xs text-gray-500 italic">
         Internal Notes are specific to the affiliation/curator who owns this variant record. Once posted, a note
         can't be edited or deleted — reply instead to add context or a correction.
       </p>
@@ -219,29 +207,18 @@ function PrivateNotesPanel({ privateNotes, recordCodes, recordSources, onAddNote
   )
 }
 
-const ALL_CODES = [
-  "POP_FRQ", "POP_HMZ", "CLN_UAF", "CLN_ALT", "CLN_AFF", "CLN_DNV", "CLN_CCS",
-  "LOC_PHE", "LOC_SEG", "MIS_PRD", "MIS_FXN", "MIS_INF", "CDS_PRD", "CDS_FXN",
-  "CDS_INF", "NUL_PRD", "NUL_FXN", "NUL_INF", "SPL_PRD", "SPL_SPA", "SPL_FXN",
-  "SPL_INF", "NCG_PRD", "NCG_FXN", "NCG_INF", "REG_PRD", "REG_FXN", "REG_INF",
-]
-
 export default function AuditTrail() {
   const [subTab, setSubTab] = useState<"system" | "private">("system")
-  const [auditLog] = useState<AuditEntry[]>([])
-  const [privateNotes, setPrivateNotes] = useState<PrivateNote[]>([])
+  const dispatch = useAppDispatch()
+  const auditLog = useAppSelector(selectAuditEntries)
+  const privateNotes = useAppSelector(selectPrivateNotes)
+  // What a note can tag: the codes in play for this record and the sources
+  // entered by hand on other tabs (VAS:1863-1890).
+  const recordCodes = useAppSelector(selectRecordCodes)
+  const recordSources = useAppSelector(selectRecordSources)
 
-  const addNote = (text: string, tags: { code: string; source: string; parentId?: string }) => {
-    const note: PrivateNote = {
-      id: crypto.randomUUID(),
-      who: "Current Curator",
-      time: new Date().toLocaleTimeString(),
-      text,
-      code: tags.code || undefined,
-      source: tags.source || undefined,
-      parentId: tags.parentId,
-    }
-    setPrivateNotes((prev) => [...prev, note])
+  const addNote = (text: string, tags: NoteTags) => {
+    dispatch(addPrivateNote(text, tags))
   }
 
   return (
@@ -255,7 +232,7 @@ export default function AuditTrail() {
         {subTab === "system" ? (
           <SystemNotesTable auditLog={auditLog} />
         ) : (
-          <PrivateNotesPanel privateNotes={privateNotes} recordCodes={ALL_CODES} recordSources={[]} onAddNote={addNote} />
+          <PrivateNotesPanel privateNotes={privateNotes} recordCodes={recordCodes} recordSources={recordSources} onAddNote={addNote} />
         )}
       </CardContent>
     </Card>

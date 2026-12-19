@@ -19,6 +19,22 @@ export function isSourceDetailComplete(
   return true;
 }
 
+// A source as one short label ("PMID 12345678", "Clinical Lab: GeneDx"),
+// or null until its detail is filled in. The Audit Trail offers these as
+// tags for an internal note (prototype VAS:49-62).
+export function sourceDetailLabel(
+  source: string,
+  detail: { pmid?: string; labName?: string; databaseName?: string; otherDescription?: string } | null,
+): string | null {
+  const kind = sourceKind(source);
+  if (!detail) return null;
+  if (kind === "pmid") return detail.pmid ? `PMID ${detail.pmid}` : null;
+  if (kind === "lab") return detail.labName?.trim() ? `${source}: ${detail.labName.trim()}` : null;
+  if (kind === "database") return detail.databaseName?.trim() ? `Database: ${detail.databaseName.trim()}` : null;
+  if (kind === "other") return detail.otherDescription?.trim() ? `Other: ${detail.otherDescription.trim()}` : null;
+  return null;
+}
+
 const MOCK_SURNAMES = ["Zacher", "Alvarez", "Kim", "Petrov", "Nakamura", "Singh", "Fischer", "Okafor", "Chen", "Rossi"];
 
 export function mockAuthorYearFor(pmid: string | number) {

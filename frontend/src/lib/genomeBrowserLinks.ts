@@ -21,21 +21,21 @@ function windowFor(hgvs: string | null | undefined) {
   return { chr, start: parsed.position - 30, end: parsed.position + 30 };
 }
 
-export function ucscLinkForGenomicHgvs(hgvs: string, build: string): string | null {
+export function ucscLinkForGenomicHgvs(hgvs: string | null | undefined, build: string): string | null {
   const w = windowFor(hgvs);
   if (!w) return null;
   const db = build === "GRCh37" ? "hg19" : "hg38";
   return `https://genome.ucsc.edu/cgi-bin/hgTracks?db=${db}&position=chr${w.chr}%3A${w.start}-${w.end}`;
 }
 
-export function ensemblLinkForGenomicHgvs(hgvs: string, build: string): string | null {
+export function ensemblLinkForGenomicHgvs(hgvs: string | null | undefined, build: string): string | null {
   const w = windowFor(hgvs);
   if (!w) return null;
   const host = build === "GRCh37" ? "grch37.ensembl.org" : "uswest.ensembl.org";
   return `https://${host}/Homo_sapiens/Location/View?db=core;r=${w.chr}:${w.start}-${w.end}`;
 }
 
-export function ncbiVariationViewerLinkForGenomicHgvs(hgvs: string, build: string): string | null {
+export function ncbiVariationViewerLinkForGenomicHgvs(hgvs: string | null | undefined, build: string): string | null {
   const w = windowFor(hgvs);
   if (!w) return null;
   const assm = build === "GRCh37" ? "GCF_000001405.25" : "GCF_000001405.28";

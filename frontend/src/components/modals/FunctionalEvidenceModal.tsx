@@ -1,41 +1,29 @@
-import { useState } from "react"
-import { ExternalLink } from "lucide-react"
-import { Button } from "../ui/Button"
-import { Modal, FieldRow, ModalSection } from "../ui/Modal"
-import SourceDetailFields from "../SourceDetailFields"
-import {
-  functionalEvidencePoints,
-  ODDS_PATH_BENIGN_TABLE,
-  ODDS_PATH_PATHOGENIC_TABLE,
-  TABLE_3_ANIMAL_MODEL,
-} from "../../lib/scoring"
+// Add or edit one functional evidence entry (prototype
+// components/FunctionalEvidenceModal.jsx): a MAVE or literature assay
+// scored from the OddsPath tables, or a model-organism result with the
+// curator's own points (Supplement 20). Points come from
+// functionalEvidencePoints in lib/scoring.ts, the same function that scores
+// saved entries.
+//
+// The form's working copy stays local until Save; the Functional Data tab
+// stores the saved entry in the predictedEffect slice.
+import { useState } from "react";
+import { ExternalLink } from "lucide-react";
+import { Button } from "../ui/Button";
+import { Modal, FieldRow, ModalSection } from "../ui/Modal";
+import SourceDetailFields from "../SourceDetailFields";
+import type { FunctionalEvidenceRecord } from "../../lib/curationDocument";
+import { functionalEvidencePoints, ODDS_PATH_BENIGN_TABLE, ODDS_PATH_PATHOGENIC_TABLE, TABLE_3_ANIMAL_MODEL } from "../../lib/scoring";
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
+// The form's working copy: an unanswered mechanism question is "" (the
+// saved entry leaves it out), and the pathway select always holds a value,
+// though it only shows, and is only saved, for missense.
+type FunctionalEvidenceForm = Omit<FunctionalEvidenceRecord, "mechanismConsistent" | "pathway"> & {
+  mechanismConsistent: boolean | "";
+  pathway: "aa" | "splice";
+};
 
-export type EvidenceKind = "literature" | "mave" | "model-organism"
-export type EvidencePathway = "aa" | "splice"
-
-export interface FunctionalEvidenceEntry {
-  id: string
-  kind: EvidenceKind
-  pathway: EvidencePathway
-  source: string
-  sourcePmidVerifyStatus: string
-  assayId: string
-  functionalReadout: string
-  mechanismConsistent: boolean | ""
-  numBenignControls: string
-  numPathogenicControls: string
-  resultRange: string
-  modelOrganism: string
-  manualPoints: string
-  includeInScore: boolean
-  comment: string
-}
-
-function emptyEntry(): FunctionalEvidenceEntry {
+function emptyEntry(): FunctionalEvidenceForm {
   return {
     id: `fxn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     kind: "literature",
@@ -52,19 +40,26 @@ function emptyEntry(): FunctionalEvidenceEntry {
     manualPoints: "",
     includeInScore: true,
     comment: "",
-  }
+  };
 }
 
-// ---------------------------------------------------------------------------
-// Reference sub-components
-// ---------------------------------------------------------------------------
+// An entry saved without a pathway (any type but missense) reopens on the
+// form's default.
+function formFromRecord(entry: FunctionalEvidenceRecord): FunctionalEvidenceForm {
+  return { ...emptyEntry(), ...entry, mechanismConsistent: entry.mechanismConsistent ?? "", pathway: entry.pathway || "aa" };
+}
+
+function recordFromForm(form: FunctionalEvidenceForm, isMissense: boolean): FunctionalEvidenceRecord {
+  const { mechanismConsistent, pathway, ...rest } = form;
+  return { ...rest, pathway: isMissense ? pathway : "", ...(mechanismConsistent === "" ? {} : { mechanismConsistent }) };
+}
 
 function OddsPathReferenceTables() {
   return (
     <div className="mt-2 space-y-3 text-xs">
       {[
-        { title: "Table 1 -- Pathogenicity (VBC result in pathogenic control range)", table: ODDS_PATH_PATHOGENIC_TABLE },
-        { title: "Table 2 -- Benignity (VBC result in benign control range)", table: ODDS_PATH_BENIGN_TABLE },
+        { title: "Table 1 — Pathogenicity (VBC result in pathogenic control range)", table: ODDS_PATH_PATHOGENIC_TABLE },
+        { title: "Table 2 — Benignity (VBC result in benign control range)", table: ODDS_PATH_BENIGN_TABLE },
       ].map(({ title, table }) => (
         <div key={title} className="border border-gray-200 rounded-md overflow-hidden">
           <div className="bg-gray-50 px-2 py-1.5 font-medium text-gray-700">{title}</div>
@@ -97,7 +92,7 @@ function OddsPathReferenceTables() {
         </div>
       ))}
     </div>
-  )
+  );
 }
 
 function AnimalModelReferenceTable() {
@@ -126,79 +121,72 @@ function AnimalModelReferenceTable() {
         </tbody>
       </table>
     </div>
-  )
+  );
 }
-
-// ---------------------------------------------------------------------------
-// FunctionalEvidenceModal
-// ---------------------------------------------------------------------------
 
 interface FunctionalEvidenceModalProps {
-  /** Whether the current variant is missense (enables pathway selector). */
-  isMissense?: boolean
-  /** Callback to close the modal. */
-  onClose: () => void
-  /** Callback when saving. Receives the complete functional evidence entry. */
-  onSave: (entry: FunctionalEvidenceEntry) => void
+  // Opens the form on a saved entry for editing; its id is kept, so the
+  // caller replaces it in place. Omitted or null: a new entry.
+  initialEntry?: FunctionalEvidenceRecord | null;
+  // Missense asks which pathway the entry counts toward.
+  isMissense?: boolean;
+  onClose: () => void;
+  onSave: (entry: FunctionalEvidenceRecord) => void;
 }
 
-export function FunctionalEvidenceModal({ isMissense = false, onClose, onSave }: FunctionalEvidenceModalProps) {
-  const [draft, setDraft] = useState<FunctionalEvidenceEntry>(emptyEntry())
-  const [showReference, setShowReference] = useState(false)
-  const update = <K extends keyof FunctionalEvidenceEntry>(field: K, value: FunctionalEvidenceEntry[K]) =>
-    setDraft({ ...draft, [field]: value })
+export function FunctionalEvidenceModal({ initialEntry = null, isMissense = false, onClose, onSave }: FunctionalEvidenceModalProps) {
+  const [draft, setDraft] = useState<FunctionalEvidenceForm>(() => (initialEntry ? formFromRecord(initialEntry) : emptyEntry()));
+  const [showReference, setShowReference] = useState(false);
+  const update = <K extends keyof FunctionalEvidenceForm>(field: K, value: FunctionalEvidenceForm[K]) => setDraft({ ...draft, [field]: value });
 
-  // The form stores an unanswered yes/no as ""; scoring treats a missing answer as not yet evaluated.
-  const points = functionalEvidencePoints({
-    ...draft,
-    mechanismConsistent: draft.mechanismConsistent === "" ? undefined : draft.mechanismConsistent,
-  })
+  const points = functionalEvidencePoints(recordFromForm(draft, isMissense));
 
+  // What's blocking Save, shown as the disabled button's tooltip.
   const saveBlockedReason = !draft.source
     ? "Enter the MAVEdb record ID or URL above before saving."
     : draft.kind === "model-organism"
-    ? !draft.modelOrganism.trim()
-      ? "Enter a Model organism above before saving."
-      : draft.manualPoints === ""
-      ? "Enter Points above before saving."
-      : ""
-    : draft.mechanismConsistent === ""
-    ? "Answer whether this assay is consistent with the mechanism of disease above before saving."
-    : draft.mechanismConsistent === false
-    ? ""
-    : draft.numBenignControls === ""
-    ? "Enter # Benign control variants above before saving."
-    : draft.numPathogenicControls === ""
-    ? "Enter # Pathogenic control variants above before saving."
-    : !draft.resultRange
-    ? "Select where the VBC result falls above before saving."
-    : ""
+      ? !draft.modelOrganism.trim()
+        ? "Enter a Model organism above before saving."
+        : draft.manualPoints === ""
+          ? "Enter Points above before saving."
+          : ""
+      : draft.mechanismConsistent === ""
+        ? "Answer whether this assay is consistent with the mechanism of disease above before saving."
+        : draft.mechanismConsistent === false
+          ? "" // Scored 0.0 either way per Supplement 20: no further fields required.
+          : draft.numBenignControls === ""
+            ? "Enter # Benign control variants above before saving."
+            : draft.numPathogenicControls === ""
+              ? "Enter # Pathogenic control variants above before saving."
+              : !draft.resultRange
+                ? "Select where the VBC result falls above before saving."
+                : "";
 
   return (
     <Modal
-      title="Add Functional Evidence"
+      title={initialEntry ? "Edit Functional Evidence" : "Add Functional Evidence"}
       onClose={onClose}
       headerRight={
         <Button
           size="sm"
-          className={`gap-1 disabled:!opacity-100 ${
-            saveBlockedReason ? "!bg-blue-800 !text-blue-200" : "!bg-white !text-blue-700 hover:!bg-blue-50"
-          }`}
+          className={`gap-1 disabled:!opacity-100 ${saveBlockedReason ? "!bg-blue-800 !text-blue-200" : "!bg-white !text-blue-700 hover:!bg-blue-50"}`}
           disabled={!!saveBlockedReason}
           title={saveBlockedReason || undefined}
-          onClick={() => onSave(draft)}
+          onClick={() => onSave(recordFromForm(draft, isMissense))}
         >
           Save
         </Button>
       }
     >
-      {/* ---- Evidence Type ---- */}
-      <ModalSection id="section-type" title="Evidence Type">
+      <ModalSection title="Evidence Type">
         <FieldRow label="Type" required>
           <select
             className="w-full border rounded-md p-2 bg-white text-xs"
             value={draft.kind}
-            onChange={(e) => setDraft({ ...emptyEntry(), pathway: draft.pathway, kind: e.target.value as EvidenceKind })}
+            // Another type starts the form over. The prototype also gave
+            // the entry a new id here, so changing an edited entry's type
+            // saved nothing; keeping the id lets the edit replace it.
+            onChange={(e) => setDraft({ ...emptyEntry(), id: draft.id, pathway: draft.pathway, kind: e.target.value as FunctionalEvidenceRecord["kind"] })}
           >
             <option value="literature">Literature (PMID or other identifier)</option>
             <option value="mave">MAVE</option>
@@ -210,7 +198,7 @@ export function FunctionalEvidenceModal({ isMissense = false, onClose, onSave }:
             <select
               className="w-full border rounded-md p-2 bg-white text-xs"
               value={draft.pathway}
-              onChange={(e) => update("pathway", e.target.value as EvidencePathway)}
+              onChange={(e) => update("pathway", e.target.value as FunctionalEvidenceForm["pathway"])}
             >
               <option value="aa">Missense Effect (MIS_FXN)</option>
               <option value="splice">Splice Effect (SPL_FXN)</option>
@@ -233,21 +221,11 @@ export function FunctionalEvidenceModal({ isMissense = false, onClose, onSave }:
           <FieldRow label="Consistent with mechanism of disease?" required empty={draft.mechanismConsistent === ""}>
             <div className="flex flex-col gap-2">
               <label className="flex items-start gap-2 text-xs">
-                <input
-                  type="radio"
-                  className="mt-1"
-                  checked={draft.mechanismConsistent === true}
-                  onChange={() => update("mechanismConsistent", true)}
-                />
+                <input type="radio" className="mt-1" checked={draft.mechanismConsistent === true} onChange={() => update("mechanismConsistent", true)} />
                 Yes -- the assay is a faithful recapitulation of the disease pathophysiology for this MDE
               </label>
               <label className="flex items-start gap-2 text-xs">
-                <input
-                  type="radio"
-                  className="mt-1"
-                  checked={draft.mechanismConsistent === false}
-                  onChange={() => update("mechanismConsistent", false)}
-                />
+                <input type="radio" className="mt-1" checked={draft.mechanismConsistent === false} onChange={() => update("mechanismConsistent", false)} />
                 No -- scored 0.0 regardless of controls/result below, per Supplement 20
               </label>
             </div>
@@ -255,16 +233,10 @@ export function FunctionalEvidenceModal({ isMissense = false, onClose, onSave }:
         )}
       </ModalSection>
 
-      {/* ---- MAVE Evidence ---- */}
       {draft.kind === "mave" && (
-        <ModalSection id="section-mave" title="MAVE Evidence">
+        <ModalSection title="MAVE Evidence">
           <FieldRow label="MaveDB">
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-2"
-              onClick={() => window.open("https://www.mavedb.org/", "_blank", "noopener,noreferrer")}
-            >
+            <Button variant="outline" size="sm" className="gap-2" onClick={() => window.open("https://www.mavedb.org/", "_blank", "noopener,noreferrer")}>
               <ExternalLink className="h-3.5 w-3.5" /> Search MaveDB
             </Button>
           </FieldRow>
@@ -277,61 +249,14 @@ export function FunctionalEvidenceModal({ isMissense = false, onClose, onSave }:
             />
           </FieldRow>
           <FieldRow label="Assay ID (if it exists)">
-            <input
-              className="w-full border rounded-md p-2 text-xs"
-              value={draft.assayId}
-              onChange={(e) => update("assayId", e.target.value)}
-            />
+            <input className="w-full border rounded-md p-2 text-xs" value={draft.assayId} onChange={(e) => update("assayId", e.target.value)} />
           </FieldRow>
-          <FieldRow
-            label="# Pathogenic control variants"
-            required={draft.mechanismConsistent !== false}
-            empty={draft.numPathogenicControls === "" && draft.mechanismConsistent !== false}
-          >
-            <input
-              type="number"
-              min="0"
-              max="10"
-              className="w-32 border rounded-md p-2 text-xs font-mono"
-              value={draft.numPathogenicControls}
-              onChange={(e) => update("numPathogenicControls", e.target.value)}
-            />
-          </FieldRow>
-          <FieldRow
-            label="# Benign control variants"
-            required={draft.mechanismConsistent !== false}
-            empty={draft.numBenignControls === "" && draft.mechanismConsistent !== false}
-          >
-            <input
-              type="number"
-              min="0"
-              max="10"
-              className="w-32 border rounded-md p-2 text-xs font-mono"
-              value={draft.numBenignControls}
-              onChange={(e) => update("numBenignControls", e.target.value)}
-            />
-          </FieldRow>
-          <FieldRow
-            label="VBC result falls in..."
-            required={draft.mechanismConsistent !== false}
-            empty={!draft.resultRange && draft.mechanismConsistent !== false}
-          >
-            <select
-              className="w-full border rounded-md p-2 bg-white text-xs"
-              value={draft.resultRange}
-              onChange={(e) => update("resultRange", e.target.value)}
-            >
-              <option value="">Select...</option>
-              <option value="pathogenic">Pathogenic control range</option>
-              <option value="benign">Benign control range</option>
-            </select>
-          </FieldRow>
+          <ControlsAndResultFields draft={draft} update={update} />
         </ModalSection>
       )}
 
-      {/* ---- Literature Evidence ---- */}
       {draft.kind === "literature" && (
-        <ModalSection id="section-literature" title="Literature Evidence">
+        <ModalSection title="Literature Evidence">
           <SourceDetailFields
             source="PMID"
             pmid={draft.source}
@@ -344,59 +269,12 @@ export function FunctionalEvidenceModal({ isMissense = false, onClose, onSave }:
             setOtherDescription={() => {}}
           />
           <FieldRow label="Assay ID (if it exists)">
-            <input
-              className="w-full border rounded-md p-2 text-xs"
-              value={draft.assayId}
-              onChange={(e) => update("assayId", e.target.value)}
-            />
+            <input className="w-full border rounded-md p-2 text-xs" value={draft.assayId} onChange={(e) => update("assayId", e.target.value)} />
           </FieldRow>
-          <FieldRow
-            label="# Pathogenic control variants"
-            required={draft.mechanismConsistent !== false}
-            empty={draft.numPathogenicControls === "" && draft.mechanismConsistent !== false}
-          >
-            <input
-              type="number"
-              min="0"
-              max="10"
-              className="w-32 border rounded-md p-2 text-xs font-mono"
-              value={draft.numPathogenicControls}
-              onChange={(e) => update("numPathogenicControls", e.target.value)}
-            />
-          </FieldRow>
-          <FieldRow
-            label="# Benign control variants"
-            required={draft.mechanismConsistent !== false}
-            empty={draft.numBenignControls === "" && draft.mechanismConsistent !== false}
-          >
-            <input
-              type="number"
-              min="0"
-              max="10"
-              className="w-32 border rounded-md p-2 text-xs font-mono"
-              value={draft.numBenignControls}
-              onChange={(e) => update("numBenignControls", e.target.value)}
-            />
-          </FieldRow>
-          <FieldRow
-            label="VBC result falls in..."
-            required={draft.mechanismConsistent !== false}
-            empty={!draft.resultRange && draft.mechanismConsistent !== false}
-          >
-            <select
-              className="w-full border rounded-md p-2 bg-white text-xs"
-              value={draft.resultRange}
-              onChange={(e) => update("resultRange", e.target.value)}
-            >
-              <option value="">Select...</option>
-              <option value="pathogenic">Pathogenic control range</option>
-              <option value="benign">Benign control range</option>
-            </select>
-          </FieldRow>
+          <ControlsAndResultFields draft={draft} update={update} />
         </ModalSection>
       )}
 
-      {/* ---- Computed Points (MAVE / Literature) ---- */}
       {(draft.kind === "mave" || draft.kind === "literature") && (
         <div className="mb-6 px-1">
           <div className="flex items-center justify-between flex-wrap gap-2">
@@ -415,7 +293,7 @@ export function FunctionalEvidenceModal({ isMissense = false, onClose, onSave }:
                       {points.toFixed(1)}
                     </span>
                   ) : (
-                    <span className="text-gray-400 italic">enter control counts + result range</span>
+                    <span className="text-gray-500 italic">enter control counts + result range</span>
                   )}
                 </>
               )}
@@ -428,9 +306,8 @@ export function FunctionalEvidenceModal({ isMissense = false, onClose, onSave }:
         </div>
       )}
 
-      {/* ---- Model Organism Evidence ---- */}
       {draft.kind === "model-organism" && (
-        <ModalSection id="section-model-organism" title="Model Organism Evidence">
+        <ModalSection title="Model Organism Evidence">
           <SourceDetailFields
             source="PMID"
             pmid={draft.source}
@@ -468,15 +345,9 @@ export function FunctionalEvidenceModal({ isMissense = false, onClose, onSave }:
         </ModalSection>
       )}
 
-      {/* ---- Include / Comment ---- */}
       <div className="px-1">
         <label className="flex items-start gap-2 text-xs mb-3">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={draft.includeInScore}
-            onChange={(e) => update("includeInScore", e.target.checked)}
-          />
+          <input type="checkbox" className="mt-0.5" checked={draft.includeInScore} onChange={(e) => update("includeInScore", e.target.checked)} />
           <span>
             Include this entry in the computed FXN score.
             <span className="block text-gray-500 mt-0.5">
@@ -497,5 +368,53 @@ export function FunctionalEvidenceModal({ isMissense = false, onClose, onSave }:
         />
       </div>
     </Modal>
-  )
+  );
+}
+
+// The control counts and result range MAVE and literature entries share.
+// Not required once the assay is judged inconsistent with the mechanism,
+// which scores 0.0 whatever they are.
+function ControlsAndResultFields({
+  draft,
+  update,
+}: {
+  draft: FunctionalEvidenceForm;
+  update: <K extends keyof FunctionalEvidenceForm>(field: K, value: FunctionalEvidenceForm[K]) => void;
+}) {
+  const needed = draft.mechanismConsistent !== false;
+  return (
+    <>
+      <FieldRow label="# Pathogenic control variants" required={needed} empty={draft.numPathogenicControls === "" && needed}>
+        <input
+          type="number"
+          min="0"
+          max="10"
+          className="w-32 border rounded-md p-2 text-xs font-mono"
+          value={draft.numPathogenicControls}
+          onChange={(e) => update("numPathogenicControls", e.target.value)}
+        />
+      </FieldRow>
+      <FieldRow label="# Benign control variants" required={needed} empty={draft.numBenignControls === "" && needed}>
+        <input
+          type="number"
+          min="0"
+          max="10"
+          className="w-32 border rounded-md p-2 text-xs font-mono"
+          value={draft.numBenignControls}
+          onChange={(e) => update("numBenignControls", e.target.value)}
+        />
+      </FieldRow>
+      <FieldRow label="VBC result falls in..." required={needed} empty={!draft.resultRange && needed}>
+        <select
+          className="w-full border rounded-md p-2 bg-white text-xs"
+          value={draft.resultRange}
+          onChange={(e) => update("resultRange", e.target.value as FunctionalEvidenceRecord["resultRange"])}
+        >
+          <option value="">Select...</option>
+          <option value="pathogenic">Pathogenic control range</option>
+          <option value="benign">Benign control range</option>
+        </select>
+      </FieldRow>
+    </>
+  );
 }

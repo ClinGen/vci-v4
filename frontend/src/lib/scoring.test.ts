@@ -41,12 +41,14 @@ import {
   locPheScore,
   misAminoAcidTotal,
   misPredictorScore,
+  nulCaps,
   popFrqClassifiesAlone,
   popFrqNeedsOtherSourceCheck,
   popFrqSuppressesCaseEvidence,
   popHmzHasTable7Row,
   popHmzScoreFromCount,
   popHmzTotalOccurrences,
+  popSubtotalScore,
   probandCount,
 } from "./scoring";
 
@@ -432,6 +434,22 @@ describe("Missense amino-acid pathway exon presence [prototype]", () => {
     expect(misAminoAcidTotal({ ...base, exonPresence: "most" }).modified).toBe(2.0);
     expect(misAminoAcidTotal({ ...base, exonPresence: "few" }).modified).toBe(0.0);
     expect(misAminoAcidTotal(base).modified).toBeNull();
+  });
+});
+
+describe("Nonsense caps (Supplement 8) [prototype]", () => {
+  it("caps prediction + functional at +10 for NUL_ and +9 for CDS_, and the total at +10 for both", () => {
+    expect(nulCaps("NUL_PRD")).toEqual({ combinedCap: [-8, 10], finalCap: [-8, 10] });
+    expect(nulCaps("CDS_PRD")).toEqual({ combinedCap: [-8, 9], finalCap: [-8, 10] });
+  });
+});
+
+describe("Population subtotal [prototype]", () => {
+  it("adds POP_FRQ and POP_HMZ, floors the sum at -10, and is null when neither is scored", () => {
+    expect(popSubtotalScore(null, null)).toBeNull();
+    expect(popSubtotalScore(-4, null)).toBe(-4);
+    expect(popSubtotalScore(null, -2)).toBe(-2);
+    expect(popSubtotalScore(-8, -4)).toBe(-10);
   });
 });
 
