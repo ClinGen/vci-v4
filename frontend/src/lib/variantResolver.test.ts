@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolveVariantByCaid, VariantResolverError } from "./variantResolver";
+import { lookUpVariant, parseVariantQuery, resolveVariantByCaid, resolveVariantsByClinvarId, VariantResolverError } from "./variantResolver";
 
 // Trimmed from the Allele Registry's real record for CA015944.
 const RECORD = {
@@ -77,5 +77,75 @@ describe("resolveVariantByCaid", () => {
   it("explains when the API can't be reached", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     await expect(resolveVariantByCaid("CA015944")).rejects.toThrow(VariantResolverError);
+  });
+});
+
+describe("parseVariantQuery", () => {
+  it.each([
+    ["CA015944", { kind: "caid", caid: "CA015944" }],
+    [" ca015944 ", { kind: "caid", caid: "CA015944" }],
+    ["VCV000177629", { kind: "clinvar", variationId: "177629" }],
+    ["vcv000177629.5", { kind: "clinvar", variationId: "177629" }],
+    ["177629", { kind: "clinvar", variationId: "177629" }],
+    ["000177629", { kind: "clinvar", variationId: "177629" }],
+  ])("reads %j", (input, query) => {
+    expect(parseVariantQuery(input)).toEqual(query);
+  });
+
+  it.each([
+    ["", "Enter a CAID"],
+    ["   ", "Enter a CAID"],
+    ["rs1042522", "isn't a CAID or a ClinVar Variation ID"],
+    ["177629.5", "isn't a CAID or a ClinVar Variation ID"], // a version needs the VCV prefix
+    ["VCV", "isn't a CAID or a ClinVar Variation ID"],
+    ["0", "isn't a CAID or a ClinVar Variation ID"],
+    ["1234567890123", "isn't a CAID or a ClinVar Variation ID"],
+    ["\u0661\u0662", "isn't a CAID or a ClinVar Variation ID"],
+  ])("rejects %j", (input, message) => {
+    expect(() => parseVariantQuery(input)).toThrow(message);
+  });
+});
+
+describe("resolveVariantsByClinvarId", () => {
+  it("asks our API and resolves every record it returns", async () => {
+    const other = { ...RECORD, "@id": "http://reg.genome.network/allele/CA000001" };
+    const fetchMock = answer(200, [RECORD, other]);
+    const variants = await resolveVariantsByClinvarId("177629");
+    expect(fetchMock).toHaveBeenCalledWith("/api/external/allele-registry/by-clinvar/177629", expect.anything());
+    expect(variants.map((v) => v.caid)).toEqual(["CA015944", "CA000001"]);
+    expect(variants[0]).toMatchObject({ caid: "CA015944", clinvarId: "177629", geneSymbol: "MYH7", proteinChange: "p.Ser1776Gly" });
+  });
+
+  it.each([
+    [404, "No ClinGen Allele Registry record has ClinVar Variation ID 177629"],
+    [502, "didn't respond"],
+  ])("explains an HTTP %i from the API", async (status, message) => {
+    answer(status);
+    await expect(resolveVariantsByClinvarId("177629")).rejects.toThrow(message);
+  });
+
+  it("rejects a record without a CAID", async () => {
+    answer(200, [{ ...RECORD, "@id": undefined }]);
+    await expect(resolveVariantsByClinvarId("177629")).rejects.toThrow("without a CAID");
+  });
+});
+
+describe("lookUpVariant", () => {
+  it("looks up a CAID", async () => {
+    const fetchMock = answer(200, RECORD);
+    expect((await lookUpVariant("CA015944")).map((v) => v.caid)).toEqual(["CA015944"]);
+    expect(fetchMock).toHaveBeenCalledWith("/api/external/allele-registry/CA015944", expect.anything());
+  });
+
+  it("looks up a ClinVar Variation ID", async () => {
+    const fetchMock = answer(200, [RECORD]);
+    expect((await lookUpVariant("VCV000177629.5")).map((v) => v.caid)).toEqual(["CA015944"]);
+    expect(fetchMock).toHaveBeenCalledWith("/api/external/allele-registry/by-clinvar/177629", expect.anything());
+  });
+
+  it("rejects other input without calling the API", async () => {
+    const fetchMock = answer(200, RECORD);
+    await expect(lookUpVariant("BRCA1")).rejects.toThrow(VariantResolverError);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

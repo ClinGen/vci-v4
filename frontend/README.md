@@ -29,7 +29,7 @@ src/
   lib/curationDocument.ts  The shape a curation saves as; store slices hold their inputs in this shape
   lib/demoData.ts      Example external data (shaped like the real API results) until the screens use the API
   lib/demoLiteratureEntries.ts  Mock Literature-tab sources every record starts with, until sources come from other records
-  lib/variantResolver.ts  CAID lookup through the API's /api/external/allele-registry route
+  lib/variantResolver.ts  CAID or ClinVar Variation ID lookup through the API's /api/external/allele-registry routes
   lib/*Client.ts       Clients for external data sources (gnomAD, Ensembl, ClinVar, ...); moving behind the API
 ```
 

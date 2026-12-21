@@ -110,3 +110,67 @@ def test_unknown_caid_returns_404_and_isnt_cached(client, db, registry):
 def test_malformed_caid_is_rejected_without_calling_the_registry(client, registry, caid):
     assert client.get(f"/api/external/allele-registry/{caid}").status_code == 422
     assert registry.calls == []
+
+
+# --- Lookup by ClinVar Variation ID
+
+CLINVAR_URL = "/api/external/allele-registry/by-clinvar/177629"
+REGISTRY_CLINVAR_URL = "https://reg.clinicalgenome.org/alleles?ClinVar.variationId=177629"
+
+
+def test_clinvar_lookup_returns_the_records_and_caches_them(client, db, registry):
+    registry.answer = FakeResponse(200, [RECORD])
+
+    first = client.get(CLINVAR_URL)
+    assert first.status_code == 200
+    assert first.json() == [RECORD]
+    assert registry.calls == [REGISTRY_CLINVAR_URL]
+
+    assert client.get(CLINVAR_URL).json() == [RECORD]
+    assert registry.calls == [REGISTRY_CLINVAR_URL], "the second request should come from the cache"
+
+    row = db.scalar(select(ExternalResponse))
+    assert (row.source, row.request_key) == ("allele_registry", "clinvar:177629")
+
+
+def test_clinvar_lookup_returns_every_matching_record(client, registry):
+    other = RECORD | {"@id": "http://reg.genome.network/allele/CA000001"}
+    registry.answer = FakeResponse(200, [RECORD, other])
+    assert client.get(CLINVAR_URL).json() == [RECORD, other]
+
+
+def test_unknown_clinvar_id_returns_404_and_isnt_cached(client, db, registry):
+    # The Registry answers an unknown ID with an empty list, not a 404.
+    registry.answer = FakeResponse(200, [])
+    response = client.get(CLINVAR_URL)
+    assert response.status_code == 404
+    assert "177629" in response.json()["detail"]
+    assert db.scalar(select(ExternalResponse)) is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        requests.Timeout("timed out"),
+        FakeResponse(500),
+        FakeResponse(200, None),
+        FakeResponse(200, RECORD),
+    ],
+    ids=["timeout", "server error", "not JSON", "not a list"],
+)
+def test_clinvar_lookup_returns_502_when_the_registry_fails(client, registry, answer):
+    registry.answer = answer
+    response = client.get(CLINVAR_URL)
+    assert response.status_code == 502
+    assert "didn't respond" in response.json()["detail"]
+
+
+# The frontend strips the "VCV" prefix and leading zeros before calling.
+@pytest.mark.parametrize(
+    "variation_id", ["VCV000177629", "0177629", "0", "177629.5", "1234567890123", "١٢"]
+)
+def test_malformed_clinvar_id_is_rejected_without_calling_the_registry(
+    client, registry, variation_id
+):
+    assert client.get(f"/api/external/allele-registry/by-clinvar/{variation_id}").status_code == 422
+    assert registry.calls == []

@@ -1,7 +1,9 @@
 import VariantInfo from "../components/variant-info/VariantInfo";
 import CurationInfo from "../components/curation-info/CurationInfo";
 import TabContent from "../components/tabs/TabContent";
+import { Navigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { selectResolvedVariant } from "../store/slices/record";
 import { selectEvidenceFormShowing, selectSidebarCollapsed, setActiveTab, setSidebarCollapsed } from "../store/slices/ui";
 import { selectHeaderTitle } from "../store/selectors/variant";
 import { formatRecordTotal, selectHeaderPill } from "../store/selectors/classification";
@@ -108,4 +110,12 @@ const VariantCentral = () => {
   );
 }
 
-export default VariantCentral;
+// The variant search opens the record (openRecord) before coming here.
+// Without one (a reload or a typed URL), go back to the search: nothing is
+// saved yet, so there's no record to reopen.
+const VariantCentralRoute = () => {
+  const resolvedVariant = useAppSelector(selectResolvedVariant);
+  return resolvedVariant ? <VariantCentral /> : <Navigate to="/variant" replace />;
+};
+
+export default VariantCentralRoute;

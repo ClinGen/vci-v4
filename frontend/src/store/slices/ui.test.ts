@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEMO_RESOLVED_VARIANT } from "../../lib/demoData";
 import { recordOpened } from "../actions";
 import { makeStore, store as appStore } from "../index";
+import { openRecord } from "../openRecord";
 import { caseControlSaved, closeProbandForm, openCaseControlForm, openNewProbandForm } from "./clinical";
 import {
   selectActiveTab,
@@ -103,8 +104,15 @@ describe("ui slice", () => {
 });
 
 describe("app store", () => {
-  it("opens the demo variant and loads its gnomAD, transcript, ClinVar same-codon, predictor and ClinVar data", () => {
-    const state = appStore.getState();
+  it("starts with no record open: the variant search opens one", () => {
+    expect(appStore.getState().record.resolvedVariant).toBeNull();
+    expect(appStore.getState().audit.entries).toEqual([]);
+  });
+
+  it("opening the demo variant loads its gnomAD, transcript, ClinVar same-codon, predictor and ClinVar data", () => {
+    const store = makeStore();
+    store.dispatch(openRecord(DEMO_RESOLVED_VARIANT));
+    const state = store.getState();
     expect(state.record.resolvedVariant?.caid).toBe(DEMO_RESOLVED_VARIANT.caid);
     expect(state.population.gnomad.status).toBe("success");
     expect(state.predictedEffect.transcripts.status).toBe("success");

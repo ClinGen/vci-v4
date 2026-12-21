@@ -29,8 +29,6 @@
 // - Example data comes from lib/demoData.ts (and the Literature tab's
 //   demo sources from lib/demoLiteratureEntries.ts), never from components.
 import { combineSlices, configureStore, type ThunkAction, type UnknownAction } from "@reduxjs/toolkit";
-import { DEMO_RESOLVED_VARIANT } from "../lib/demoData";
-import { openRecord } from "./openRecord";
 import auditSlice from "./slices/audit";
 import clinicalSlice from "./slices/clinical";
 import clinvarSlice from "./slices/clinvar";
@@ -65,8 +63,6 @@ export type AppStore = ReturnType<typeof makeStore>;
 export type AppDispatch = AppStore["dispatch"];
 export type AppThunk<Result = void> = ThunkAction<Result, RootState, unknown, UnknownAction>;
 
+// Starts with no record open: the variant search opens one with openRecord
+// (store/openRecord.ts) once the Allele Registry has resolved the variant.
 export const store = makeStore();
-
-// Until the variant search screen hands over the variant it resolved, the
-// curation screen opens the demo variant.
-store.dispatch(openRecord(DEMO_RESOLVED_VARIANT));
