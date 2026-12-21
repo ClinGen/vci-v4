@@ -2,7 +2,7 @@
 
 The ClinGen Variant Curation Interface, version 4. Curators use it to classify germline sequence variants under the ACMG/AMP/CAP/ClinGen Sequence Variant Classification v4 (SVCv4) standards, then publish to the ClinGen Evidence Repository and submit to ClinVar. It replaces VCI v3.
 
-**Status: pre-alpha.** The curation UI, ported from the prototype with the SVCv4 scoring rules, runs on sample data. The backend has its core database schema and a health check. A development stack runs in AWS and updates on every merge to `main`. Progress is tracked in the [GitHub milestones](https://github.com/ClinGen/vci-v4/milestones).
+**Status: pre-alpha.** The curation UI, ported from the prototype with the SVCv4 scoring rules, runs on sample data. Variant search looks variants up in the ClinGen Allele Registry through the API, by CAID or ClinVar Variation ID. The backend has its core database schema, a health check and a cached proxy for the Allele Registry. Nothing is saved yet. A development stack runs in AWS and updates on every merge to `main`. Progress is tracked in the [GitHub milestones](https://github.com/ClinGen/vci-v4/milestones).
 
 ## Architecture
 
@@ -41,7 +41,9 @@ frontend/
   src/components/tabs/ One folder per curation section
 docs/
   data-model.md        Tables, conventions, and how they map to the SVCv4 model
-  deploy.md            Setting up AWS and deploying, step by step
+  deploy.md            Creating, deploying and deleting stacks in AWS
+  deploy-how-it-works.md  What's underneath: Terraform layout, CI, the deploy workflow, account setup
+infra/stack.sh         The stack commands (`just stack`)
 infra/terraform/       AWS infrastructure as code
 .github/workflows/     CI checks, and the deploy to the dev stack
 compose.yaml           Local Postgres and API (plus optional pgAdmin)
@@ -83,7 +85,7 @@ npm install
 npm run dev     # http://localhost:5173
 ```
 
-The dev server forwards `/api/*` to the API on port 8000, so frontend code calls relative paths like `/api/health`; in AWS, CloudFront does the same routing. The frontend doesn't call the API yet and forms don't save; both arrive in later phases (see [Roadmap](#roadmap)).
+The dev server forwards `/api/*` to the API on port 8000, so frontend code calls relative paths like `/api/health`; in AWS, CloudFront does the same routing. So far only variant search calls the API; the other external data is sample data, and forms don't save. Both arrive in later phases (see [Roadmap](#roadmap)).
 
 ## Testing
 
@@ -118,7 +120,21 @@ Commit the migration together with the model change. Conventions (UUID keys, `CH
 
 **Deploys:** every merge to `main` that passes CI deploys to `dev` (`.github/workflows/deploy.yml`). The workflow builds the API image, starts the new API (database migrations run first) and uploads the frontend. If the new API never becomes healthy, the previous version keeps running. The workflow can deploy code but can't change infrastructure.
 
-Setup steps and manual deploys are in [docs/deploy.md](docs/deploy.md).
+### Stack commands
+
+One command creates, deploys, checks or deletes a stack: `just stack <command> <stack>`, or `infra/stack.sh <command> <stack>` without just. Put your AWS profile in front, for example `AWS_PROFILE=<profile> just stack status dev`.
+
+| Task | Command |
+| --- | --- |
+| Create a stack and deploy the current commit to it | `just stack create <stack>` |
+| Deploy the current commit: API, then frontend | `just stack deploy <stack>` |
+| Deploy only the API, or only the frontend | `just stack deploy-api <stack>`, `just stack deploy-frontend <stack>` |
+| Show what's running and check the site | `just stack status <stack>` |
+| Follow the logs | `just stack logs <stack> [api\|migrate\|admin]` |
+| Preview or apply infrastructure changes | `just stack plan <stack>`, `just stack apply <stack>` |
+| Delete a stack | `just stack delete <stack>` |
+
+`dev` deploys from GitHub, so it refuses the deploy commands. One-time setup (tools, AWS profile, local settings files) and troubleshooting are in [docs/deploy.md](docs/deploy.md); what happens underneath is in [docs/deploy-how-it-works.md](docs/deploy-how-it-works.md).
 
 ## Terms
 

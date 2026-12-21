@@ -26,4 +26,4 @@ AWS_PROFILE=<your profile> terraform plan         # expect "No changes"
 
 ## Setting up a new account
 
-The first run in a new account has to create the bucket before state can be stored in it, so `backend.tf` starts commented out and the state is moved into the bucket afterwards. See "Step 1: State bucket" in [docs/deploy.md](../../../../../docs/deploy.md).
+The first run in a new account has to create the bucket before state can be stored in it, so `backend.tf` starts commented out and the state is moved into the bucket afterwards. See "Step 1: State bucket" in [docs/deploy-how-it-works.md](../../../../../docs/deploy-how-it-works.md).

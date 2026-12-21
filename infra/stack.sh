@@ -56,7 +56,7 @@ check_stack_name() {
 # Compare the profile's account with the one Terraform is allowed to use.
 check_account() {
   [[ -n ${AWS_PROFILE:-} ]] || die "Put AWS_PROFILE=<profile> in front of the command."
-  [[ -f $TF_DIR/terraform.tfvars ]] || die "$TF_DIR/terraform.tfvars is missing (docs/deploy.md, step 4.2)."
+  [[ -f $TF_DIR/terraform.tfvars ]] || die "$TF_DIR/terraform.tfvars is missing (see docs/deploy.md, \"Before you start\")."
   local expected actual
   expected=$(sed -n 's/^account_id *= *"\([0-9]*\)".*/\1/p' "$TF_DIR/terraform.tfvars")
   actual=$(aws sts get-caller-identity --query Account --output text) ||

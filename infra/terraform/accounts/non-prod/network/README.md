@@ -21,7 +21,7 @@ AWS_PROFILE=<your profile> terraform init -backend-config=../backend.hcl
 AWS_PROFILE=<your profile> terraform plan
 ```
 
-`../backend.hcl` holds the state bucket name; see [bootstrap](../bootstrap). First-time setup is "Step 2: Network" in [docs/deploy.md](../../../../../docs/deploy.md).
+`../backend.hcl` holds the state bucket name; see [bootstrap](../bootstrap). First-time setup is "Step 2: Network" in [docs/deploy-how-it-works.md](../../../../../docs/deploy-how-it-works.md).
 
 ## Finding the network from other folders
 

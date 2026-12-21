@@ -23,4 +23,4 @@ AWS_PROFILE=<your profile> terraform init -backend-config=../backend.hcl
 AWS_PROFILE=<your profile> terraform plan
 ```
 
-First-time setup is "Step 3: Shared resources" in [docs/deploy.md](../../../../../docs/deploy.md).
+First-time setup is "Step 3: Shared resources" in [docs/deploy-how-it-works.md](../../../../../docs/deploy-how-it-works.md).

@@ -27,7 +27,7 @@ stacks/<account>/        Creates that account's stacks, one Terraform workspace 
 checkov/                 Our own checkov rules, run by CI alongside checkov's built-in ones
 ```
 
-More folders are added as the infrastructure grows; `docs/deploy.md` lists what's built and what's next.
+More folders are added as the infrastructure grows. [docs/deploy-how-it-works.md](../../docs/deploy-how-it-works.md) explains how they fit together and how an account is set up.
 
 You run Terraform in a folder under `accounts/` or `stacks/`. Each folder (and each stack's workspace) has its own **state**, Terraform's record of what it created, kept in the account's state bucket. A folder can only change what's in its own state, so working in one folder can't change another.
 
